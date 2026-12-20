@@ -1,0 +1,606 @@
+import Foundation
+import WidgetKit
+
+enum APIError: LocalizedError {
+    case invalidURL
+    case unauthorized(String)
+    case serverError(Int, String)
+    case decodingError(String)
+    case networkError(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidURL:
+            return "Некорректный адрес сервера"
+        case .unauthorized(let msg):
+            return msg.isEmpty ? "Требуется вход по PIN-коду" : msg
+        case .serverError(_, let msg):
+            return msg.isEmpty ? "Ошибка сервера" : msg
+        case .decodingError(let msg):
+            return "Ошибка разбора ответа: \(msg)"
+        case .networkError(let msg):
+            return "Нет связи с сервером: \(msg)"
+        }
+    }
+}
+
+final class APIClient {
+    static let shared = APIClient()
+
+    private let session: URLSession
+    private let decoder: JSONDecoder
+
+    private init() {
+        let cfg = URLSessionConfiguration.default
+        cfg.timeoutIntervalForRequest = 18
+        cfg.timeoutIntervalForResource = 35
+        cfg.httpCookieAcceptPolicy = .never // We inject Keychain session cookie manually
+        cfg.httpShouldSetCookies = false
+        self.session = URLSession(configuration: cfg)
+        self.decoder = JSONDecoder()
+    }
+
+    var isAuthenticated: Bool {
+        KeychainStore.loadSessionToken() != nil
+    }
+
+    // MARK: - Low-level HTTP
+
+    private func buildURL(path: String, query: [URLQueryItem] = []) throws -> URL {
+        let base = SharedCache.baseURLString
+        guard var components = URLComponents(string: base + path) else {
+            throw APIError.invalidURL
+        }
+        if !query.isEmpty {
+            components.queryItems = query
+        }
+        guard let url = components.url else {
+            throw APIError.invalidURL
+        }
+        return url
+    }
+
+    private func performRaw(
+        method: String,
+        path: String,
+        query: [URLQueryItem] = [],
+        body: [String: Any]? = nil,
+        allowStatus409: Bool = false
+    ) async throws -> (Data, HTTPURLResponse) {
+        let url = try buildURL(path: path, query: query)
+        var req = URLRequest(url: url)
+        req.httpMethod = method
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue("XantinBot-iOS/1.0", forHTTPHeaderField: "User-Agent")
+
+        if let token = KeychainStore.loadSessionToken() {
+            req.setValue("xantin_session=\(token)", forHTTPHeaderField: "Cookie")
+        }
+
+        if let body {
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        }
+
+        let (data, response): (Data, URLResponse)
+        do {
+            (data, response) = try await session.data(for: req)
+        } catch {
+            throw APIError.networkError(error.localizedDescription)
+        }
+
+        guard let http = response as? HTTPURLResponse else {
+            throw APIError.networkError("Пустой ответ сервера")
+        }
+
+        if http.statusCode == 401 {
+            let errMsg = extractErrorMessage(from: data) ?? "Сессия истекла"
+            if path != "/api/auth/login" {
+                KeychainStore.clearSessionToken()
+            }
+            throw APIError.unauthorized(errMsg)
+        }
+
+        if allowStatus409 && http.statusCode == 409 {
+            return (data, http)
+        }
+
+        guard (200..<300).contains(http.statusCode) else {
+            let errMsg = extractErrorMessage(from: data) ?? "HTTP \(http.statusCode)"
+            throw APIError.serverError(http.statusCode, errMsg)
+        }
+
+        return (data, http)
+    }
+
+    private func request<T: Decodable>(
+        _ type: T.Type,
+        method: String = "GET",
+        path: String,
+        query: [URLQueryItem] = [],
+        body: [String: Any]? = nil,
+        allowStatus409: Bool = false
+    ) async throws -> T {
+        let (data, _) = try await performRaw(
+            method: method,
+            path: path,
+            query: query,
+            body: body,
+            allowStatus409: allowStatus409
+        )
+        do {
+            return try decoder.decode(T.self, from: data)
+        } catch {
+            throw APIError.decodingError(error.localizedDescription)
+        }
+    }
+
+    private func extractErrorMessage(from data: Data) -> String? {
+        if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let err = json["error"] as? String {
+            return err
+        }
+        return nil
+    }
+
+    private func reloadWidgets() {
+        WidgetCenter.shared.reloadAllTimelines()
+    }
+
+    // MARK: - Auth
+
+    func login(pin: String) async throws {
+        let (_, http) = try await performRaw(
+            method: "POST",
+            path: "/api/auth/login",
+            body: ["pin": pin]
+        )
+        // Extract xantin_session from Set-Cookie header
+        var extractedToken: String?
+        if let url = http.url {
+            let headers = http.allHeaderFields.reduce(into: [String: String]()) { acc, pair in
+                if let k = pair.key as? String, let v = pair.value as? String {
+                    acc[k] = v
+                }
+            }
+            let cookies = HTTPCookie.cookies(withResponseHeaderFields: headers, for: url)
+            if let match = cookies.first(where: { $0.name == "xantin_session" }) {
+                extractedToken = match.value
+            } else if let rawSetCookie = headers["Set-Cookie"] ?? headers["set-cookie"] {
+                if let range = rawSetCookie.range(of: "xantin_session=") {
+                    let tail = rawSetCookie[range.upperBound...]
+                    extractedToken = String(tail.prefix(while: { $0 != ";" }))
+                }
+            }
+        }
+        guard let token = extractedToken, !token.isEmpty else {
+            throw APIError.serverError(500, "Сервер не вернул токен сессии")
+        }
+        KeychainStore.saveSessionToken(token)
+        reloadWidgets()
+    }
+
+    func logout() async {
+        _ = try? await performRaw(method: "POST", path: "/api/auth/logout")
+        KeychainStore.clearSessionToken()
+        SharedCache.clearAllCache()
+        reloadWidgets()
+    }
+
+    // MARK: - Dashboard
+
+    func fetchDashboard(date: String? = nil) async throws -> DashboardResponse {
+        var query: [URLQueryItem] = []
+        if let date { query.append(URLQueryItem(name: "date", value: date)) }
+        let res = try await request(DashboardResponse.self, path: "/api/dashboard", query: query)
+        if date == nil || date == Formatters.todayISO() {
+            SharedCache.save(res, forKey: "dashboard")
+            reloadWidgets()
+        }
+        return res
+    }
+
+    // MARK: - Study
+
+    func fetchStudy() async throws -> StudyResponse {
+        let res = try await request(StudyResponse.self, path: "/api/study")
+        SharedCache.save(res, forKey: "study")
+        return res
+    }
+
+    func addStudyTask(subjectKey: String, subjectName: String, classType: String, title: String, dueDate: String) async throws {
+        _ = try await request(
+            OkResponse.self,
+            method: "POST",
+            path: "/api/study/tasks",
+            body: [
+                "subject_key": subjectKey,
+                "subject_name": subjectName,
+                "class_type": classType,
+                "title": title,
+                "due_date": dueDate
+            ]
+        )
+        reloadWidgets()
+    }
+
+    func toggleStudyTask(id: Int) async throws {
+        _ = try await request(OkResponse.self, method: "POST", path: "/api/study/tasks/\(id)/toggle")
+        reloadWidgets()
+    }
+
+    func deleteStudyTask(id: Int) async throws {
+        _ = try await request(OkResponse.self, method: "DELETE", path: "/api/study/tasks/\(id)")
+        reloadWidgets()
+    }
+
+    func addSkip(subject: String, reason: String, skipDate: String, note: String = "") async throws {
+        _ = try await request(
+            OkResponse.self,
+            method: "POST",
+            path: "/api/study/skip",
+            body: [
+                "subject": subject,
+                "reason": reason,
+                "skip_date": skipDate,
+                "note": note
+            ]
+        )
+    }
+
+    func deleteSkip(id: Int) async throws {
+        _ = try await request(OkResponse.self, method: "DELETE", path: "/api/study/skip/\(id)")
+    }
+
+    func updateBRS(subjectKey: String, currentPoints: Double, targetPoints: Double) async throws {
+        _ = try await request(
+            OkResponse.self,
+            method: "POST",
+            path: "/api/study/brs",
+            body: [
+                "subject_key": subjectKey,
+                "current_points": currentPoints,
+                "target_points": targetPoints
+            ]
+        )
+    }
+
+    // MARK: - Work
+
+    func fetchWork(month: String? = nil) async throws -> WorkResponse {
+        var query: [URLQueryItem] = []
+        if let month { query.append(URLQueryItem(name: "month", value: month)) }
+        let res = try await request(WorkResponse.self, path: "/api/work", query: query)
+        if month == nil || month == Formatters.monthParam(Date()) {
+            SharedCache.save(res, forKey: "work")
+        }
+        return res
+    }
+
+    func addShift(
+        shiftDate: String,
+        shiftType: String,
+        startTime: String,
+        endTime: String,
+        note: String,
+        force: Bool = false,
+        markSkips: Bool = false,
+        skipReason: String = "excused"
+    ) async throws -> ShiftOverlapResponse {
+        let res = try await request(
+            ShiftOverlapResponse.self,
+            method: "POST",
+            path: "/api/work/shift",
+            body: [
+                "shift_date": shiftDate,
+                "shift_type": shiftType,
+                "start_time": startTime,
+                "end_time": endTime,
+                "note": note,
+                "force": force,
+                "mark_skips": markSkips,
+                "skip_reason": skipReason
+            ],
+            allowStatus409: true
+        )
+        if res.ok == true { reloadWidgets() }
+        return res
+    }
+
+    func deleteShift(id: Int) async throws {
+        _ = try await request(OkResponse.self, method: "DELETE", path: "/api/work/shift/\(id)")
+        reloadWidgets()
+    }
+
+    func autofillShifts(
+        startDate: String,
+        pattern: String,
+        startTime: String,
+        endTime: String,
+        note: String
+    ) async throws -> AutofillResponse {
+        let res = try await request(
+            AutofillResponse.self,
+            method: "POST",
+            path: "/api/work/autofill",
+            body: [
+                "start_date": startDate,
+                "pattern": pattern,
+                "start_time": startTime,
+                "end_time": endTime,
+                "note": note,
+                "skip_existing": true
+            ]
+        )
+        reloadWidgets()
+        return res
+    }
+
+    func addGig(gigDate: String, platform: String, amount: Double, note: String = "") async throws {
+        _ = try await request(
+            OkResponse.self,
+            method: "POST",
+            path: "/api/work/gig",
+            body: [
+                "gig_date": gigDate,
+                "platform": platform,
+                "amount": amount,
+                "note": note,
+                "force": true
+            ]
+        )
+        reloadWidgets()
+    }
+
+    // MARK: - Finance
+
+    func fetchFinance() async throws -> FinanceResponse {
+        let res = try await request(FinanceResponse.self, path: "/api/finance")
+        SharedCache.save(res, forKey: "finance")
+        return res
+    }
+
+    func addExpense(amount: Double, category: String, note: String, date: String? = nil) async throws {
+        var body: [String: Any] = [
+            "amount": amount,
+            "category": category,
+            "note": note
+        ]
+        if let date { body["expense_date"] = date }
+        _ = try await request(OkResponse.self, method: "POST", path: "/api/finance/expenses", body: body)
+        reloadWidgets()
+    }
+
+    func deleteExpense(id: Int) async throws {
+        _ = try await request(OkResponse.self, method: "DELETE", path: "/api/finance/expenses/\(id)")
+        reloadWidgets()
+    }
+
+    func addSnapshot(cardBalance: Double, savingsBalance: Double, note: String = "") async throws {
+        _ = try await request(
+            OkResponse.self,
+            method: "POST",
+            path: "/api/finance/snapshot",
+            body: [
+                "card_balance": cardBalance,
+                "savings_balance": savingsBalance,
+                "note": note
+            ]
+        )
+        reloadWidgets()
+    }
+
+    func payLoan(id: Int) async throws {
+        _ = try await request(OkResponse.self, method: "POST", path: "/api/finance/loans/\(id)/pay")
+        reloadWidgets()
+    }
+
+    func deleteLoan(id: Int) async throws {
+        _ = try await request(OkResponse.self, method: "DELETE", path: "/api/finance/loans/\(id)")
+        reloadWidgets()
+    }
+
+    func topupGoal(id: Int, amount: Double, syncSnapshot: Bool = false) async throws {
+        _ = try await request(
+            OkResponse.self,
+            method: "POST",
+            path: "/api/finance/goal/\(id)/topup",
+            body: ["amount": amount, "sync_snapshot": syncSnapshot]
+        )
+        reloadWidgets()
+    }
+
+    func closeDebt(id: Int) async throws {
+        _ = try await request(OkResponse.self, method: "POST", path: "/api/debts/\(id)/close")
+    }
+
+    func scanReceipt(qrRaw: String? = nil, imageData: Data? = nil) async throws -> ReceiptScanResponse {
+        var body: [String: Any] = [:]
+        if let qrRaw, !qrRaw.isEmpty { body["qr_raw"] = qrRaw }
+        if let imageData { body["image_b64"] = imageData.base64EncodedString() }
+        let res = try await request(ReceiptScanResponse.self, method: "POST", path: "/api/finance/receipt-scan", body: body)
+        reloadWidgets()
+        return res
+    }
+
+    // MARK: - Health
+
+    func fetchHealth(date: String? = nil) async throws -> HealthResponse {
+        var query: [URLQueryItem] = []
+        if let date { query.append(URLQueryItem(name: "date", value: date)) }
+        let res = try await request(HealthResponse.self, path: "/api/health", query: query)
+        if date == nil || date == Formatters.todayISO() {
+            SharedCache.save(res, forKey: "health")
+            reloadWidgets()
+        }
+        return res
+    }
+
+    @discardableResult
+    func addWater(deltaMl: Int, date: String? = nil) async throws -> WaterResponse {
+        var body: [String: Any] = ["delta_ml": deltaMl]
+        if let date { body["log_date"] = date }
+        let res = try await request(WaterResponse.self, method: "POST", path: "/api/health/water", body: body)
+        // Optimistically update cached dashboard water for instant widget display
+        if var cachedDash = SharedCache.load(DashboardResponse.self, forKey: "dashboard") {
+            let h = cachedDash.health_today
+            let updatedHealth = DashboardHealth(
+                steps: h.steps,
+                water_ml: res.water_ml,
+                activity_note: h.activity_note,
+                sleep_start: h.sleep_start,
+                sleep_end: h.sleep_end,
+                sleep_hours: h.sleep_hours,
+                sleep_is_manual: h.sleep_is_manual,
+                food: h.food
+            )
+            cachedDash = DashboardResponse(
+                today: cachedDash.today,
+                real_today: cachedDash.real_today,
+                day_name: cachedDash.day_name,
+                day_timer: cachedDash.day_timer,
+                weather: cachedDash.weather,
+                forecast: cachedDash.forecast,
+                week: cachedDash.week,
+                settings: cachedDash.settings,
+                classes_today: cachedDash.classes_today,
+                upcoming_tasks: cachedDash.upcoming_tasks,
+                shifts_today: cachedDash.shifts_today,
+                gigs_today: cachedDash.gigs_today,
+                events_today: cachedDash.events_today,
+                skip_stats: cachedDash.skip_stats,
+                month_summary: cachedDash.month_summary,
+                snapshot: cachedDash.snapshot,
+                active_goals: cachedDash.active_goals,
+                upcoming_loans: cachedDash.upcoming_loans,
+                active_debts: cachedDash.active_debts,
+                health_today: updatedHealth
+            )
+            SharedCache.save(cachedDash, forKey: "dashboard")
+        }
+        reloadWidgets()
+        return res
+    }
+
+    func logSteps(steps: Int, date: String? = nil) async throws {
+        var body: [String: Any] = ["steps": steps]
+        if let date { body["log_date"] = date }
+        _ = try await request(OkResponse.self, method: "POST", path: "/api/health/steps", body: body)
+        reloadWidgets()
+    }
+
+    func logWeight(kg: Double, date: String? = nil) async throws {
+        var body: [String: Any] = ["weight_kg": kg]
+        if let date { body["log_date"] = date }
+        _ = try await request(OkResponse.self, method: "POST", path: "/api/health/weight", body: body)
+    }
+
+    func deleteWeight(id: Int) async throws {
+        _ = try await request(OkResponse.self, method: "DELETE", path: "/api/health/weight/\(id)")
+    }
+
+    func startSleep() async throws {
+        _ = try await request(OkResponse.self, method: "POST", path: "/api/health/sleep/start")
+        reloadWidgets()
+    }
+
+    @discardableResult
+    func wakeSleep() async throws -> SleepWakeResponse {
+        let res = try await request(SleepWakeResponse.self, method: "POST", path: "/api/health/sleep/wake")
+        reloadWidgets()
+        return res
+    }
+
+    func searchFood(query: String) async throws -> [FoodSearchItem] {
+        let res = try await request(
+            FoodSearchResponse.self,
+            path: "/api/health/food/search",
+            query: [URLQueryItem(name: "q", value: query)]
+        )
+        return res.items
+    }
+
+    func recentFood() async throws -> [FoodSearchItem] {
+        let res = try await request(FoodSearchResponse.self, path: "/api/health/food/recent")
+        return res.items
+    }
+
+    func repeatYesterdayFood(date: String? = nil) async throws -> Int {
+        var body: [String: Any] = [:]
+        if let date { body["log_date"] = date }
+        let res = try await request(OkResponse.self, method: "POST", path: "/api/health/food/repeat-yesterday", body: body)
+        reloadWidgets()
+        return res.count ?? 0
+    }
+
+    func lookupBarcode(code: String) async throws -> BarcodeResponse {
+        let digits = code.filter(\.isNumber)
+        guard digits.count >= 6 else { throw APIError.invalidURL }
+        return try await request(BarcodeResponse.self, path: "/api/health/barcode/\(digits)")
+    }
+
+    func addFood(
+        name: String,
+        grams: Double,
+        kcal100: Double,
+        protein100: Double,
+        fat100: Double,
+        carbs100: Double,
+        barcode: String = "",
+        date: String? = nil
+    ) async throws {
+        var body: [String: Any] = [
+            "name": name,
+            "grams": grams,
+            "kcal_100g": kcal100,
+            "protein_100g": protein100,
+            "fat_100g": fat100,
+            "carbs_100g": carbs100,
+            "barcode": barcode,
+            "save_item": true
+        ]
+        if let date { body["log_date"] = date }
+        _ = try await request(OkResponse.self, method: "POST", path: "/api/health/food", body: body)
+        reloadWidgets()
+    }
+
+    func deleteFood(id: Int) async throws {
+        _ = try await request(OkResponse.self, method: "DELETE", path: "/api/health/food/\(id)")
+        reloadWidgets()
+    }
+
+    func analyzeFoodPhoto(imageData: Data, description: String = "") async throws -> AIFoodEstimate {
+        let res = try await request(
+            AIFoodResponse.self,
+            method: "POST",
+            path: "/api/health/ai-food",
+            body: [
+                "image_b64": imageData.base64EncodedString(),
+                "mime_type": "image/jpeg",
+                "description": description
+            ]
+        )
+        guard let est = res.estimate else {
+            throw APIError.serverError(400, "ИИ не смог распознать блюдо")
+        }
+        return est
+    }
+
+    // MARK: - Settings & Integrations
+
+    func fetchSettings() async throws -> SettingsResponse {
+        try await request(SettingsResponse.self, path: "/api/settings")
+    }
+
+    func regenerateVoiceToken() async throws -> VoiceTokenResponse {
+        try await request(VoiceTokenResponse.self, method: "POST", path: "/api/voice/token/regenerate")
+    }
+
+    func connectYandexMusic(token: String) async throws {
+        _ = try await request(OkResponse.self, method: "POST", path: "/api/music/connect", body: ["token": token])
+    }
+
+    func disconnectYandexMusic() async throws {
+        _ = try await request(OkResponse.self, method: "DELETE", path: "/api/music/disconnect")
+    }
+}

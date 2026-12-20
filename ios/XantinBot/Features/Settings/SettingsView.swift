@@ -1,0 +1,243 @@
+import SwiftUI
+import UIKit
+import UniformTypeIdentifiers
+
+struct SettingsView: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(AppState.self) private var appState
+
+    @State private var serverURL: String = SharedCache.baseURLString
+    @State private var connectionStatus: String = "Проверка…"
+    @State private var faceIDEnabled: Bool = SharedCache.faceIDEnabled
+    @State private var notifyLoans: Bool = SharedCache.notifyLoans
+    @State private var notifyShifts: Bool = SharedCache.notifyShifts
+    @State private var notifyEvening: Bool = SharedCache.notifyEveningHealth
+
+    @State private var settingsData: SettingsResponse?
+    @State private var generatedVoiceToken: String?
+    @State private var ymTokenInput: String = ""
+    @State private var statusBanner: String?
+
+    var body: some View {
+        @Bindable var state = appState
+
+        NavigationStack {
+            Form {
+                Section("Подключение") {
+                    TextField("URL сервера", text: $serverURL)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    HStack {
+                        Text("Статус")
+                        Spacer()
+                        Text(connectionStatus)
+                            .font(.subheadline)
+                            .foregroundStyle(connectionStatus.contains("Подключено") ? .green : .secondary)
+                    }
+                    Button("Сохранить URL и проверить") {
+                        guard let normalized = SharedCache.normalizedHTTPSBaseURL(serverURL) else {
+                            statusBanner = "Введите корректный HTTPS URL сервера"
+                            return
+                        }
+                        let oldHost = URLComponents(string: SharedCache.baseURLString)?.host?.lowercased()
+                        let newHost = URLComponents(string: normalized)?.host?.lowercased()
+                        serverURL = normalized
+                        SharedCache.baseURLString = normalized
+                        if oldHost != newHost {
+                            KeychainStore.clearSessionToken()
+                            SharedCache.clearAllCache()
+                            appState.isAuthenticated = false
+                            dismiss()
+                            return
+                        }
+                        Task { await loadSettings() }
+                    }
+                }
+
+                Section("Оформление и безопасность") {
+                    Picker("Тема", selection: $state.themeOption) {
+                        ForEach(AppThemeOption.allCases) { opt in
+                            Text(opt.title).tag(opt)
+                        }
+                    }
+
+                    Toggle("Защита по \(BiometricAuthManager.shared.biometryName)", isOn: $faceIDEnabled)
+                        .onChange(of: faceIDEnabled) { oldVal, newVal in
+                            if oldVal && !newVal {
+                                Task {
+                                    let ok = await BiometricAuthManager.shared.authenticate()
+                                    if ok {
+                                        SharedCache.faceIDEnabled = false
+                                    } else {
+                                        faceIDEnabled = true
+                                    }
+                                }
+                            } else {
+                                SharedCache.faceIDEnabled = newVal
+                            }
+                        }
+                }
+
+                Section("Локальные уведомления (без APNs)") {
+                    Toggle("Кредиты (за 1–3 дня)", isOn: $notifyLoans)
+                        .onChange(of: notifyLoans) { _, val in
+                            SharedCache.notifyLoans = val
+                            Task { await requestAndReschedule() }
+                        }
+                    Toggle("Напоминание перед сменой", isOn: $notifyShifts)
+                        .onChange(of: notifyShifts) { _, val in
+                            SharedCache.notifyShifts = val
+                            Task { await requestAndReschedule() }
+                        }
+                    Toggle("Вечерний чек-ин здоровья (21:30)", isOn: $notifyEvening)
+                        .onChange(of: notifyEvening) { _, val in
+                            SharedCache.notifyEveningHealth = val
+                            Task { await requestAndReschedule() }
+                        }
+                }
+
+                Section("Интеграции и iOS Команды") {
+                    if let ical = settingsData?.integrations?.ical_url, !ical.isEmpty {
+                        Button {
+                            copySensitiveToClipboard(ical)
+                            statusBanner = "Ссылка .ics скопирована (на 2 мин)"
+                        } label: {
+                            Label("Скопировать .ics календарь", systemImage: "calendar.badge.plus")
+                        }
+                    }
+
+                    if let healthUrl = settingsData?.integrations?.health_sync_url, !healthUrl.isEmpty {
+                        Button {
+                            copySensitiveToClipboard(healthUrl)
+                            statusBanner = "URL синхронизации Apple Health скопирован (на 2 мин)"
+                        } label: {
+                            Label("URL Apple Health (для Команд)", systemImage: "heart.text.square")
+                        }
+                    }
+
+                    Button {
+                        Task { await generateBearerToken() }
+                    } label: {
+                        Label("Сгенерировать Bearer-токен (Siri / Дропс)", systemImage: "key.fill")
+                    }
+
+                    if let tok = generatedVoiceToken {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(tok)
+                                .font(.caption.monospaced())
+                                .textSelection(.enabled)
+                            Button("Скопировать токен") {
+                                copySensitiveToClipboard(tok)
+                                statusBanner = "Токен скопирован в буфер (на 2 мин)"
+                            }
+                            .font(.caption.weight(.semibold))
+                        }
+                    }
+                }
+
+                Section("Яндекс Музыка") {
+                    if settingsData?.settings.ym_connected == true {
+                        HStack {
+                            Label("Подключено", systemImage: "checkmark.circle.fill")
+                                .foregroundStyle(.green)
+                            Spacer()
+                            Button("Отключить", role: .destructive) {
+                                Task {
+                                    try? await APIClient.shared.disconnectYandexMusic()
+                                    await loadSettings()
+                                }
+                            }
+                        }
+                    } else {
+                        SecureField("OAuth-токен Яндекс Музыки", text: $ymTokenInput)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        Button("Подключить Яндекс Музыку") {
+                            Task {
+                                do {
+                                    try await APIClient.shared.connectYandexMusic(token: ymTokenInput)
+                                    ymTokenInput = ""
+                                    statusBanner = "Яндекс Музыка подключена"
+                                    await loadSettings()
+                                } catch {
+                                    statusBanner = "Ошибка: \(error.localizedDescription)"
+                                }
+                            }
+                        }
+                        .disabled(ymTokenInput.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                }
+
+                if let statusBanner {
+                    Section {
+                        Text(statusBanner)
+                            .font(.footnote)
+                            .foregroundStyle(.blue)
+                    }
+                }
+
+                Section {
+                    Button("Выйти из аккаунта", role: .destructive) {
+                        Task { await appState.logout() }
+                    }
+                }
+            }
+            .navigationTitle("Настройки")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Готово") { dismiss() }
+                }
+            }
+            .task { await loadSettings() }
+        }
+    }
+
+    private func loadSettings() async {
+        do {
+            let res = try await APIClient.shared.fetchSettings()
+            await MainActor.run {
+                self.settingsData = res
+                self.connectionStatus = "Подключено"
+            }
+        } catch {
+            await MainActor.run {
+                self.connectionStatus = "Нет связи"
+            }
+        }
+    }
+
+    private func generateBearerToken() async {
+        do {
+            let res = try await APIClient.shared.regenerateVoiceToken()
+            await MainActor.run {
+                self.generatedVoiceToken = res.token
+                self.statusBanner = "Новый Bearer-токен создан"
+            }
+        } catch {
+            await MainActor.run {
+                self.statusBanner = "Ошибка: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func copySensitiveToClipboard(_ value: String) {
+        let expiration = Date().addingTimeInterval(120)
+        UIPasteboard.general.setItems(
+            [[UTType.utf8PlainText.identifier: value]],
+            options: [.localOnly: true, .expirationDate: expiration]
+        )
+    }
+
+    private func requestAndReschedule() async {
+        _ = await LocalNotificationManager.shared.requestAuthorization()
+        if let dash = SharedCache.load(DashboardResponse.self, forKey: "dashboard") {
+            await LocalNotificationManager.shared.rescheduleAll(
+                loans: dash.upcoming_loans,
+                shifts: dash.shifts_today,
+                tasks: dash.upcoming_tasks
+            )
+        }
+    }
+}
