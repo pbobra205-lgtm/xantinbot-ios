@@ -33,7 +33,7 @@ struct SettingsView: View {
                         Spacer()
                         Text(connectionStatus)
                             .font(.subheadline)
-                            .foregroundStyle(connectionStatus.contains("Подключено") ? .green : .secondary)
+                            .foregroundStyle(connectionStatus.contains("Подключено") ? Color.green : Color.secondary)
                     }
                     Button("Сохранить URL и проверить") {
                         guard let normalized = SharedCache.normalizedHTTPSBaseURL(serverURL) else {

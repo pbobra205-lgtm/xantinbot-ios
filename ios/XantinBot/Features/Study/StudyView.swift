@@ -36,7 +36,7 @@ struct StudyView: View {
                                         Task { await toggleTask(task.id) }
                                     } label: {
                                         Image(systemName: task.isDoneBool ? "checkmark.circle.fill" : "circle")
-                                            .foregroundStyle(task.isDoneBool ? .green : .secondary)
+                                            .foregroundStyle(task.isDoneBool ? Color.green : Color.secondary)
                                     }
                                     .buttonStyle(.plain)
 

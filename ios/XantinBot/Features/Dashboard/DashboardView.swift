@@ -430,7 +430,7 @@ struct DashboardView: View {
                                 .foregroundStyle(.secondary)
                             Text(Formatters.rub(f.free_amount ?? 0))
                                 .font(.title3.weight(.bold))
-                                .foregroundStyle((f.free_amount ?? 0) >= 0 ? .primary : .red)
+                                .foregroundStyle((f.free_amount ?? 0) >= 0 ? Color.primary : Color.red)
                                 .monospacedDigit()
                         }
                         Spacer()
