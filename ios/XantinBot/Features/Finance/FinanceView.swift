@@ -10,6 +10,12 @@ struct FinanceView: View {
     @State private var selectedReceiptExpense: ExpenseItem?
     @State private var expandAllLoans: Bool = false
     @State private var receiptPhotoItem: PhotosPickerItem?
+    @State private var yandexPayItems: [PhotosPickerItem] = []
+    @State private var lastImportBatchId: String?
+    @State private var showSavingsSheet: Bool = false
+    @State private var editingSavingsAccount: SavingsAccount?
+    @State private var editingLoanPayment: LoanPayment?
+    @State private var showLoanScannerSheet: Bool = false
     @State private var payHaptic: Int = 0
     @State private var toastMessage: String?
     @State private var loadError: String?
@@ -59,6 +65,35 @@ struct FinanceView: View {
                         .listRowBackground(Color.clear)
                         .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                     }
+
+                    // Yandex Pay Multi-Screenshot Import + Undo Batch
+                    Section {
+                        PhotosPicker(
+                            selection: $yandexPayItems,
+                            maxSelectionCount: 6,
+                            matching: .images
+                        ) {
+                            Label("Импорт скриншотов Яндекс Пэй (до 6 шт.)", systemImage: "rectangle.stack.badge.plus")
+                                .font(.subheadline.weight(.medium))
+                        }
+
+                        if let batchId = lastImportBatchId {
+                            Button(role: .destructive) {
+                                Task {
+                                    try? await APIClient.shared.undoImportBatch(batchId: batchId)
+                                    lastImportBatchId = nil
+                                    await loadFinance()
+                                    showToast("Импорт отменён")
+                                }
+                            } label: {
+                                Label("Отменить последний импорт", systemImage: "arrow.uturn.backward")
+                                    .font(.subheadline)
+                            }
+                        }
+                    }
+
+                    // Savings Accounts (with % rate & auto-profit)
+                    savingsAccountsSection(fin)
 
                     // Expenses by category summary + list
                     if let summary = fin.expenses_summary?.by_category, !summary.isEmpty {
@@ -238,6 +273,52 @@ struct FinanceView: View {
                     await MainActor.run { receiptPhotoItem = nil }
                 }
             }
+            .onChange(of: yandexPayItems) { _, items in
+                guard !items.isEmpty else { return }
+                Task {
+                    showToast("ИИ разбирает скриншоты Яндекс Пэй…")
+                    var datas: [Data] = []
+                    for it in items.prefix(6) {
+                        if let d = try? await it.loadTransferable(type: Data.self) {
+                            datas.append(d)
+                        }
+                    }
+                    await MainActor.run { yandexPayItems = [] }
+                    guard !datas.isEmpty else { return }
+                    do {
+                        let res = try await APIClient.shared.scanYandexPayScreenshots(images: datas)
+                        await MainActor.run { self.lastImportBatchId = res.batch_id }
+                        await loadFinance()
+                        showToast("Импортировано трат: \(res.importedCount)")
+                    } catch {
+                        showToast("Ошибка импорта: \(error.localizedDescription)")
+                    }
+                }
+            }
+            .sheet(isPresented: $showSavingsSheet) {
+                SavingsAccountSheet(existing: editingSavingsAccount) {
+                    await loadFinance()
+                    showToast("Счёт сохранён")
+                }
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+            }
+            .sheet(item: $editingLoanPayment) { loan in
+                EditLoanPaymentSheet(loan: loan) {
+                    await loadFinance()
+                    showToast("Платёж обновлён")
+                }
+                .presentationDetents([.medium])
+                .presentationDragIndicator(.visible)
+            }
+            .sheet(isPresented: $showLoanScannerSheet) {
+                LoanScheduleScannerSheet { count in
+                    await loadFinance()
+                    showToast("Добавлено платежей: \(count)")
+                }
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+            }
             .sheet(isPresented: $showAddExpense) {
                 QuickExpenseSheet {
                     await loadFinance()
@@ -353,10 +434,116 @@ struct FinanceView: View {
     }
 
     @ViewBuilder
+    private func savingsAccountsSection(_ fin: FinanceResponse) -> some View {
+        let accounts = fin.savings_accounts ?? []
+        let totalMonthly = accounts.reduce(0.0) { $0 + ($1.monthly_profit ?? 0) }
+        let totalDaily = accounts.reduce(0.0) { $0 + ($1.daily_profit ?? 0) }
+        let maxSavRate = accounts.map(\.interest_rate).max() ?? 0
+        let maxLoanRate = fin.loans.compactMap(\.interest_rate).max() ?? 0
+
+        Section {
+            if accounts.isEmpty {
+                Text("Добавьте накопительный счёт со ставкой %, чтобы видеть ежедневную и месячную прибыль.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(accounts) { acc in
+                    Button {
+                        editingSavingsAccount = acc
+                        showSavingsSheet = true
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Text(acc.bank?.isEmpty == false ? "\(acc.name) · \(acc.bank!)" : acc.name)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                Spacer()
+                                Text(String(format: "%.1f%%", acc.interest_rate))
+                                    .font(.caption.weight(.bold))
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2)
+                                    .background(Color.green.opacity(0.15), in: Capsule())
+                                    .foregroundStyle(.green)
+                                    .monospacedDigit()
+                            }
+                            HStack {
+                                Text(Formatters.rub(acc.balance))
+                                    .font(.headline.weight(.bold))
+                                    .foregroundStyle(.primary)
+                                    .monospacedDigit()
+                                Spacer()
+                                Text("+\(Formatters.rub(acc.daily_profit ?? 0))/дн · +\(Formatters.rub(acc.monthly_profit ?? 0))/мес")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.green)
+                                    .monospacedDigit()
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                    .buttonStyle(.plain)
+                    .swipeActions(edge: .trailing) {
+                        Button(role: .destructive) {
+                            Task {
+                                try? await APIClient.shared.deleteSavingsAccount(id: acc.id)
+                                await loadFinance()
+                            }
+                        } label: {
+                            Label("Удалить", systemImage: "trash")
+                        }
+                    }
+                }
+
+                // Smart Advisor: Savings vs Loan Interest Rate
+                if maxSavRate > 0 && maxLoanRate > 0 {
+                    HStack(spacing: 8) {
+                        Image(systemName: "lightbulb.fill")
+                            .foregroundStyle(.yellow)
+                        if maxLoanRate > maxSavRate {
+                            Text(String(format: "Выгоднее гасить кредит (%.1f%% > %.1f%% на накопительном).", maxLoanRate, maxSavRate))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            Text(String(format: "Выгоднее копить на счёте (%.1f%% ≥ %.1f%% по кредиту).", maxSavRate, maxLoanRate))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+
+            Button {
+                editingSavingsAccount = nil
+                showSavingsSheet = true
+            } label: {
+                Label("Добавить накопительный счёт", systemImage: "plus.circle")
+                    .font(.subheadline.weight(.medium))
+            }
+        } header: {
+            if totalMonthly > 0 {
+                Text("Накопительные счета · +\(Formatters.rub(totalMonthly))/мес (+\(Formatters.rub(totalDaily))/дн)")
+            } else {
+                Text("Накопительные счета")
+            }
+        }
+    }
+
+    @ViewBuilder
     private func loansSection(_ fin: FinanceResponse) -> some View {
-        Section("Кредиты и рассрочки (\(fin.loans.count))") {
-            let progressList = fin.loansProgressList
-            if !progressList.isEmpty {
+        let grouped = Dictionary(grouping: fin.loans) { loan -> String in
+            let title = (loan.loan_title ?? "").trimmingCharacters(in: .whitespaces)
+            return title.isEmpty ? loan.loan_name : "\(loan.loan_name) · \(title)"
+        }
+        let sortedKeys = grouped.keys.sorted()
+
+        Section {
+            Button {
+                showLoanScannerSheet = true
+            } label: {
+                Label("Загрузить график со скриншотов / выписки (ИИ)", systemImage: "doc.viewfinder")
+                    .font(.subheadline.weight(.semibold))
+            }
+
+            if let progressList = fin.loansProgressList.isEmpty ? nil : fin.loansProgressList {
                 ForEach(progressList) { item in
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
@@ -374,48 +561,86 @@ struct FinanceView: View {
                 }
             }
 
-            let visibleLoans = expandAllLoans ? fin.loans : Array(fin.loans.prefix(5))
-            if visibleLoans.isEmpty {
+            if sortedKeys.isEmpty {
                 Text("Активных платежей нет").foregroundStyle(.secondary)
             } else {
-                ForEach(visibleLoans) { loan in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(loan.loan_title?.isEmpty == false ? "\(loan.loan_name) · \(loan.loan_title!)" : loan.loan_name)
-                                .font(.subheadline.weight(.medium))
-                            Text(Formatters.shortRuDate(loan.due_date))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                ForEach(sortedKeys, id: \.self) { groupName in
+                    let groupLoans = (grouped[groupName] ?? []).sorted { $0.due_date < $1.due_date }
+                    let sumLeft = groupLoans.reduce(0.0) { $0 + $1.amount }
+                    let rate = groupLoans.compactMap(\.interest_rate).first(where: { $0 > 0 }) ?? 0
+
+                    DisclosureGroup {
+                        ForEach(groupLoans) { loan in
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(Formatters.shortRuDate(loan.due_date))
+                                        .font(.subheadline.weight(.medium))
+                                        .monospacedDigit()
+                                    Text("Тапните, чтобы изменить сумму")
+                                        .font(.caption2)
+                                        .foregroundStyle(.tertiary)
+                                }
+                                Spacer()
+                                Text(Formatters.rub(loan.amount))
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.orange)
+                                    .monospacedDigit()
+                            }
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                editingLoanPayment = loan
+                            }
+                            .swipeActions(edge: .leading) {
+                                Button {
+                                    Task {
+                                        payHaptic += 1
+                                        try? await APIClient.shared.payLoan(id: loan.id)
+                                        await loadFinance()
+                                        showToast("Платёж отмечен оплаченным")
+                                    }
+                                } label: {
+                                    Label("Оплачено", systemImage: "checkmark.circle.fill")
+                                }
+                                .tint(.green)
+                            }
+                            .swipeActions(edge: .trailing) {
+                                Button(role: .destructive) {
+                                    Task {
+                                        try? await APIClient.shared.deleteLoan(id: loan.id)
+                                        await loadFinance()
+                                    }
+                                } label: {
+                                    Label("Удалить", systemImage: "trash")
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(groupName)
+                                    .font(.subheadline.weight(.semibold))
+                                HStack(spacing: 6) {
+                                    Text("\(groupLoans.count) плат.")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                    if rate > 0 {
+                                        Text(String(format: "%.1f%%", rate))
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(.orange)
+                                    }
+                                }
+                            }
+                            Spacer()
+                            Text(Formatters.rub(sumLeft))
+                                .font(.subheadline.weight(.bold))
+                                .foregroundStyle(.orange)
                                 .monospacedDigit()
                         }
-                        Spacer()
-                        Text(Formatters.rub(loan.amount))
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.orange)
-                            .monospacedDigit()
                     }
-                    .swipeActions(edge: .leading) {
-                        Button {
-                            Task {
-                                payHaptic += 1
-                                try? await APIClient.shared.payLoan(id: loan.id)
-                                await loadFinance()
-                                showToast("Платёж отмечен оплаченным")
-                            }
-                        } label: {
-                            Label("Оплачено", systemImage: "checkmark.circle.fill")
-                        }
-                        .tint(.green)
-                    }
-                }
-
-                if fin.loans.count > 5 {
-                    Button(expandAllLoans ? "Свернуть график" : "Показать все \(fin.loans.count) платежей") {
-                        withAnimation { expandAllLoans.toggle() }
-                    }
-                    .font(.subheadline.weight(.medium))
                 }
             }
+        } header: {
+            Text("Кредиты и рассрочки (\(fin.loans.count))")
         }
     }
 
@@ -503,6 +728,8 @@ struct UpdateBalanceSheet: View {
 struct ReceiptDetailSheet: View {
     @Environment(\.dismiss) private var dismiss
     let expense: ExpenseItem
+    @State private var transferStatus: String?
+    @State private var isTransferring: Bool = false
 
     var body: some View {
         NavigationStack {
@@ -530,6 +757,34 @@ struct ReceiptDetailSheet: View {
                                     .font(.subheadline.weight(.semibold))
                                     .monospacedDigit()
                             }
+                        }
+                    }
+                }
+                if !expense.parsedReceiptItems.isEmpty {
+                    Section {
+                        Button {
+                            Task {
+                                isTransferring = true
+                                do {
+                                    let cnt = try await APIClient.shared.transferReceiptToHealth(items: expense.parsedReceiptItems)
+                                    transferStatus = "Перенесено в КБЖУ: \(cnt) поз."
+                                } catch {
+                                    transferStatus = "Ошибка: \(error.localizedDescription)"
+                                }
+                                isTransferring = false
+                            }
+                        } label: {
+                            HStack {
+                                Label("Отправить продукты в дневник КБЖУ", systemImage: "flame.fill")
+                                if isTransferring { Spacer(); ProgressView() }
+                            }
+                        }
+                        .disabled(isTransferring)
+
+                        if let transferStatus {
+                            Text(transferStatus)
+                                .font(.footnote)
+                                .foregroundStyle(.green)
                         }
                     }
                 }

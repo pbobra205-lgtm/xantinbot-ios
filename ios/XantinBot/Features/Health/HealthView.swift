@@ -344,7 +344,7 @@ struct HealthView: View {
                 Button("Лёг спать") {
                     Task {
                         try? await APIClient.shared.startSleep()
-                        LiveActivityManager.shared.startSleepActivity()
+                        _ = await LiveActivityManager.shared.startSleepActivity()
                         await loadHealth(syncPedometer: false)
                         showToast("Спокойной ночи!")
                     }

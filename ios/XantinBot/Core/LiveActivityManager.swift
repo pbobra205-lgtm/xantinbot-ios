@@ -21,7 +21,7 @@ final class LiveActivityManager {
         activeMode = Activity<XantinLiveActivityAttributes>.activities.first?.content.state.mode
     }
 
-    func startShiftActivity(shift: WorkShift) {
+    func startShiftActivity(shift: WorkShift) async -> String {
         let now = Date()
         let end = now.addingTimeInterval(max(3600, shift.hours * 3600))
         let title = shift.note?.isEmpty == false ? shift.note! : "Рабочая смена"
@@ -33,10 +33,10 @@ final class LiveActivityManager {
             endDate: end,
             metricText: Formatters.rub(shift.earnings)
         )
-        startActivity(tag: "shift-\(shift.id)", state: state)
+        return await startActivity(tag: "shift-\(shift.id)", state: state)
     }
 
-    func startClassActivity(cls: ClassItem) {
+    func startClassActivity(cls: ClassItem) async -> String {
         let now = Date()
         let end = parseTodayTime(cls.end_time) ?? now.addingTimeInterval(90 * 60)
         let start = parseTodayTime(cls.start_time) ?? now
@@ -49,10 +49,11 @@ final class LiveActivityManager {
             endDate: max(end, now.addingTimeInterval(60)),
             metricText: roomStr
         )
-        startActivity(tag: "class-\(cls.id)", state: state)
+        return await startActivity(tag: "class-\(cls.id)", state: state)
     }
 
-    func startSleepActivity(startedAtHHMM: String? = nil) {
+    @discardableResult
+    func startSleepActivity(startedAtHHMM: String? = nil) async -> String {
         let now = Date()
         let label = startedAtHHMM?.isEmpty == false ? "С \(startedAtHHMM!)" : "Сон активен"
         let state = XantinLiveActivityAttributes.ContentState(
@@ -63,7 +64,20 @@ final class LiveActivityManager {
             endDate: now.addingTimeInterval(8 * 3600),
             metricText: "Zzz"
         )
-        startActivity(tag: "sleep", state: state)
+        return await startActivity(tag: "sleep", state: state)
+    }
+
+    func startTestActivity() async -> String {
+        let now = Date()
+        let state = XantinLiveActivityAttributes.ContentState(
+            mode: "class",
+            title: "XantinBot Live",
+            subtitle: "Проверка Dynamic Island",
+            startDate: now,
+            endDate: now.addingTimeInterval(15 * 60),
+            metricText: "15 мин"
+        )
+        return await startActivity(tag: "test", state: state)
     }
 
     func stopAllActivities() {
@@ -77,28 +91,27 @@ final class LiveActivityManager {
         }
     }
 
-    private func startActivity(tag: String, state: XantinLiveActivityAttributes.ContentState) {
+    @MainActor
+    private func startActivity(tag: String, state: XantinLiveActivityAttributes.ContentState) async -> String {
         guard isSupported else {
-            lastError = "Live Activities отключены в Настройках iOS"
-            return
+            let msg = "Live Activities отключены в Настройках iOS → XantinBot"
+            self.lastError = msg
+            return msg
         }
-        Task {
-            for existing in Activity<XantinLiveActivityAttributes>.activities {
-                await existing.end(nil, dismissalPolicy: .immediate)
-            }
-            do {
-                let attrs = XantinLiveActivityAttributes(activityTag: tag)
-                let content = ActivityContent(state: state, staleDate: state.endDate)
-                _ = try Activity.request(attributes: attrs, content: content, pushType: nil)
-                await MainActor.run {
-                    self.activeMode = state.mode
-                    self.lastError = nil
-                }
-            } catch {
-                await MainActor.run {
-                    self.lastError = error.localizedDescription
-                }
-            }
+        for existing in Activity<XantinLiveActivityAttributes>.activities {
+            await existing.end(nil, dismissalPolicy: .immediate)
+        }
+        do {
+            let attrs = XantinLiveActivityAttributes(activityTag: tag)
+            let content = ActivityContent(state: state, staleDate: state.endDate)
+            _ = try Activity.request(attributes: attrs, content: content, pushType: nil)
+            self.activeMode = state.mode
+            self.lastError = nil
+            return "Live Activity запущена! Сверните приложение, чтобы увидеть Dynamic Island."
+        } catch {
+            let msg = "Ошибка ActivityKit: \(error.localizedDescription)"
+            self.lastError = msg
+            return msg
         }
     }
 

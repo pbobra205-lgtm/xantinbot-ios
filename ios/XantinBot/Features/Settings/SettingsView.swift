@@ -99,6 +99,22 @@ struct SettingsView: View {
                         }
                 }
 
+                Section("Dynamic Island и Live Activities") {
+                    LabeledContent("Разрешено в iOS", value: LiveActivityManager.shared.isSupported ? "Да" : "Выключено")
+                        .font(.subheadline)
+                    Button("Тест Dynamic Island (15 мин)") {
+                        Task {
+                            statusBanner = await LiveActivityManager.shared.startTestActivity()
+                        }
+                    }
+                    if LiveActivityManager.shared.activeMode != nil {
+                        Button("Остановить Live Activity", role: .destructive) {
+                            LiveActivityManager.shared.stopAllActivities()
+                            statusBanner = "Live Activity остановлена"
+                        }
+                    }
+                }
+
                 Section("Геозоны и офлайн-очередь") {
                     Toggle("Гео-уведомления (ГПБ №3 и ВОЕНМЕХ)", isOn: Binding(
                         get: { geofence.isEnabled },

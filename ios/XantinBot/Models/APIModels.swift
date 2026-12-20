@@ -150,7 +150,23 @@ struct LoanPayment: Codable, Identifiable, Hashable {
     let loan_title: String?
     let due_date: String
     let amount: Double
+    let interest_rate: Double?
     let is_paid: Int?
+}
+
+struct SavingsAccount: Codable, Identifiable, Hashable {
+    let id: Int
+    let name: String
+    let bank: String?
+    let balance: Double
+    let interest_rate: Double
+    let payout_day: Int?
+    let capitalize: Int?
+    let daily_profit: Double?
+    let monthly_profit: Double?
+    let yearly_profit: Double?
+
+    var isCapitalized: Bool { (capitalize ?? 1) != 0 }
 }
 
 struct DebtItem: Codable, Identifiable, Hashable {
@@ -206,10 +222,26 @@ struct ShiftDutyGroup: Codable, Hashable {
     let items: [ShiftDutyItem]
 }
 
+struct ShiftDutyPersonSummary: Codable, Identifiable, Hashable {
+    var id: String { "\(person_name)-\(ward_number ?? "")" }
+    let person_name: String
+    let ward_number: String?
+    let points: Int
+    let tasks_count: Int
+}
+
+struct RecentDutyPerson: Codable, Identifiable, Hashable {
+    var id: String { "\(person_name)-\(ward_number ?? "")" }
+    let person_name: String
+    let ward_number: String?
+}
+
 struct ShiftDutiesPayload: Codable, Hashable {
     let post1: ShiftDutyGroup?
     let post2: ShiftDutyGroup?
     let routine: ShiftDutyGroup?
+    let people_summary: [ShiftDutyPersonSummary]?
+    let recent_people: [RecentDutyPerson]?
 }
 
 struct DashboardResponse: Codable {
@@ -463,11 +495,41 @@ struct ExpensesSummary: Codable, Hashable {
     let by_category: [ExpenseCategorySummary]?
 }
 
+struct ParsedLoanPayment: Codable, Identifiable, Hashable {
+    var id: String { "\(due_date)-\(amount)" }
+    var due_date: String
+    var amount: Double
+}
+
+struct LoanScheduleScanResponse: Codable {
+    let ok: Bool?
+    let loan_name: String?
+    let loan_title: String?
+    let interest_rate: Double?
+    let payments: [ParsedLoanPayment]?
+    let count: Int?
+    let saved_count: Int?
+    let error: String?
+}
+
+struct YandexPayScanResponse: Codable {
+    let ok: Bool?
+    let batch_id: String?
+    let imported: Int?
+    let count: Int?
+    let skipped_duplicates: Int?
+    let total_amount: Double?
+    let error: String?
+
+    var importedCount: Int { imported ?? count ?? 0 }
+}
+
 struct FinanceResponse: Codable {
     let settings: UserSettings?
     let forecast: SalaryForecast?
     let income: FinanceIncome
     let snapshots: [AccountSnapshot]
+    let savings_accounts: [SavingsAccount]?
     let goals: [FinancialGoal]
     let loans: [LoanPayment]
     let loans_progress: [String: LoanBankProgress]?

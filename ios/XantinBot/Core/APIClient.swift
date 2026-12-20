@@ -149,11 +149,16 @@ final class APIClient {
 
     // MARK: - Auth
 
-    func login(pin: String) async throws {
+    func login(login: String = "", pin: String) async throws {
+        var payload: [String: String] = ["password": pin, "pin": pin]
+        let trimmedLogin = login.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedLogin.isEmpty {
+            payload["login"] = trimmedLogin
+        }
         let (_, http) = try await performRaw(
             method: "POST",
             path: "/api/auth/login",
-            body: ["pin": pin]
+            body: payload
         )
         // Extract xantin_session from Set-Cookie header
         var extractedToken: String?
@@ -400,6 +405,153 @@ final class APIClient {
         reloadWidgets()
     }
 
+    func editLoanPayment(
+        id: Int,
+        amount: Double,
+        dueDate: String,
+        interestRate: Double,
+        loanName: String? = nil,
+        loanTitle: String? = nil
+    ) async throws {
+        var body: [String: Any] = [
+            "amount": amount,
+            "due_date": dueDate,
+            "interest_rate": interestRate
+        ]
+        if let loanName { body["loan_name"] = loanName }
+        if let loanTitle { body["loan_title"] = loanTitle }
+        _ = try await request(OkResponse.self, method: "PUT", path: "/api/finance/loans/\(id)", body: body)
+        reloadWidgets()
+    }
+
+    func addCustomLoanPayments(
+        loanName: String,
+        loanTitle: String,
+        interestRate: Double,
+        payments: [ParsedLoanPayment]
+    ) async throws -> Int {
+        let payload = payments.map { ["due_date": $0.due_date, "amount": $0.amount] }
+        let res = try await request(
+            OkResponse.self,
+            method: "POST",
+            path: "/api/finance/loans",
+            body: [
+                "loan_name": loanName,
+                "loan_title": loanTitle,
+                "interest_rate": interestRate,
+                "payments": payload
+            ]
+        )
+        reloadWidgets()
+        return res.count ?? payments.count
+    }
+
+    func scanLoanSchedule(
+        images: [Data],
+        statementText: String = "",
+        loanName: String = "",
+        loanTitle: String = "",
+        save: Bool = false
+    ) async throws -> LoanScheduleScanResponse {
+        var body: [String: Any] = [
+            "save": save,
+            "loan_name": loanName,
+            "loan_title": loanTitle
+        ]
+        if !images.isEmpty {
+            body["images"] = images.prefix(6).map { $0.base64EncodedString() }
+        }
+        if !statementText.isEmpty {
+            body["text"] = statementText
+        }
+        let res = try await request(LoanScheduleScanResponse.self, method: "POST", path: "/api/finance/loans/scan-schedule", body: body)
+        if save { reloadWidgets() }
+        return res
+    }
+
+    // MARK: - Savings Accounts
+
+    func addSavingsAccount(
+        name: String,
+        bank: String,
+        balance: Double,
+        interestRate: Double,
+        payoutDay: Int,
+        capitalize: Bool
+    ) async throws {
+        _ = try await request(
+            OkResponse.self,
+            method: "POST",
+            path: "/api/finance/savings",
+            body: [
+                "name": name,
+                "bank": bank,
+                "balance": balance,
+                "interest_rate": interestRate,
+                "payout_day": payoutDay,
+                "capitalize": capitalize
+            ]
+        )
+    }
+
+    func updateSavingsAccount(
+        id: Int,
+        name: String,
+        bank: String,
+        balance: Double,
+        interestRate: Double,
+        payoutDay: Int,
+        capitalize: Bool
+    ) async throws {
+        _ = try await request(
+            OkResponse.self,
+            method: "PUT",
+            path: "/api/finance/savings/\(id)",
+            body: [
+                "name": name,
+                "bank": bank,
+                "balance": balance,
+                "interest_rate": interestRate,
+                "payout_day": payoutDay,
+                "capitalize": capitalize
+            ]
+        )
+    }
+
+    func deleteSavingsAccount(id: Int) async throws {
+        _ = try await request(OkResponse.self, method: "DELETE", path: "/api/finance/savings/\(id)")
+    }
+
+    // MARK: - Yandex Pay Screenshots & Receipt to Health
+
+    func scanYandexPayScreenshots(images: [Data]) async throws -> YandexPayScanResponse {
+        let res = try await request(
+            YandexPayScanResponse.self,
+            method: "POST",
+            path: "/api/finance/yandex-pay-scan",
+            body: ["images": images.prefix(6).map { $0.base64EncodedString() }]
+        )
+        reloadWidgets()
+        return res
+    }
+
+    func undoImportBatch(batchId: String) async throws {
+        _ = try await request(OkResponse.self, method: "DELETE", path: "/api/finance/import-batch/\(batchId)")
+        reloadWidgets()
+    }
+
+    func transferReceiptToHealth(items: [ReceiptLineItem]) async throws -> Int {
+        let payload = items.map { ["name": $0.name, "grams": 150.0] }
+        let res = try await request(
+            OkResponse.self,
+            method: "POST",
+            path: "/api/finance/receipt-to-health",
+            body: ["items": payload]
+        )
+        reloadWidgets()
+        return res.count ?? 0
+    }
+
     func topupGoal(id: Int, amount: Double, syncSnapshot: Bool = false) async throws {
         _ = try await request(
             OkResponse.self,
@@ -614,6 +766,31 @@ final class APIClient {
             path: "/api/work/checklist/toggle",
             body: ["task_key": taskKey, "work_date": workDate]
         )
+    }
+
+    func assignShiftDuty(
+        taskKey: String,
+        personName: String,
+        wardNumber: String,
+        points: Int,
+        workDate: String
+    ) async throws {
+        _ = try await request(
+            OkResponse.self,
+            method: "POST",
+            path: "/api/work/checklist/assign",
+            body: [
+                "task_key": taskKey,
+                "person_name": personName,
+                "ward_number": wardNumber,
+                "points": points,
+                "work_date": workDate
+            ]
+        )
+    }
+
+    func unassignShiftDuty(id: Int) async throws {
+        _ = try await request(OkResponse.self, method: "DELETE", path: "/api/work/checklist/assign/\(id)")
     }
 
     func aiQuickInput(text: String) async throws -> AIQuickInputResponse {

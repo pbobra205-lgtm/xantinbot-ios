@@ -18,6 +18,7 @@ struct DashboardView: View {
     @State private var digestText: String?
     @State private var isLoadingDigest: Bool = false
     @State private var selectedDutyTab: Int = 0 // 0=1-й пост, 1=2-й пост, 2=Распорядок
+    @State private var assigningDutyItem: ShiftDutyItem?
 
     // Quick action sheets
     @State private var showQuickExpense: Bool = false
@@ -225,6 +226,18 @@ struct DashboardView: View {
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
             }
+            .sheet(item: $assigningDutyItem) { item in
+                AssignDutyPersonSheet(
+                    item: item,
+                    workDate: dashboard?.today ?? selectedDateISO,
+                    recentPeople: dashboard?.shift_duties?.recent_people ?? []
+                ) {
+                    await loadDashboard(forcePedometer: false)
+                    showToast("Дежурный назначен")
+                }
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+            }
         }
     }
 
@@ -271,8 +284,10 @@ struct DashboardView: View {
                 HStack(spacing: 8) {
                     if let shift = dash.shifts_today.first {
                         Button {
-                            liveActivity.startShiftActivity(shift: shift)
-                            showToast("Live Activity смены запущена")
+                            Task {
+                                let msg = await liveActivity.startShiftActivity(shift: shift)
+                                showToast(msg)
+                            }
                         } label: {
                             Label("Смена на экран", systemImage: "platter.filled.top.and.arrow.up.iphone")
                                 .font(.caption2.weight(.semibold))
@@ -282,8 +297,10 @@ struct DashboardView: View {
                         .controlSize(.mini)
                     } else if let cls = dash.classes_today.first {
                         Button {
-                            liveActivity.startClassActivity(cls: cls)
-                            showToast("Live Activity пары запущена")
+                            Task {
+                                let msg = await liveActivity.startClassActivity(cls: cls)
+                                showToast(msg)
+                            }
                         } label: {
                             Label("Пара на экран", systemImage: "platter.filled.top.and.arrow.up.iphone")
                                 .font(.caption2.weight(.semibold))
@@ -388,31 +405,85 @@ struct DashboardView: View {
 
             if let items = group?.items {
                 ForEach(items) { item in
-                    Button {
-                        Task {
-                            try? await APIClient.shared.toggleShiftChecklist(taskKey: item.key, workDate: workDate)
-                            await loadDashboard(forcePedometer: false)
-                        }
-                    } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: item.done ? "checkmark.circle.fill" : "circle")
-                                .foregroundStyle(item.done ? .green : .secondary)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(item.label)
-                                    .font(.subheadline)
-                                    .foregroundStyle(item.done ? .secondary : .primary)
-                                    .strikethrough(item.done)
-                                if let t = item.time, !t.isEmpty {
-                                    Text(t)
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                        .monospacedDigit()
-                                }
+                    HStack(spacing: 10) {
+                        Button {
+                            Task {
+                                try? await APIClient.shared.toggleShiftChecklist(taskKey: item.key, workDate: workDate)
+                                await loadDashboard(forcePedometer: false)
                             }
-                            Spacer()
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: item.done ? "checkmark.circle.fill" : "circle")
+                                    .foregroundStyle(item.done ? .green : .secondary)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(item.label)
+                                        .font(.subheadline)
+                                        .foregroundStyle(item.done ? .secondary : .primary)
+                                        .strikethrough(item.done)
+                                    if let t = item.time, !t.isEmpty {
+                                        Text(t)
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                            .monospacedDigit()
+                                    }
+                                    if let assigned = item.assignments, !assigned.isEmpty {
+                                        HStack(spacing: 6) {
+                                            ForEach(assigned) { a in
+                                                HStack(spacing: 4) {
+                                                    Text("\(a.person_name)\(a.ward_number?.isEmpty == false ? " (п.\(a.ward_number!))" : "") · \(a.points ?? 0)б")
+                                                        .font(.caption2.weight(.medium))
+                                                    Button {
+                                                        Task {
+                                                            try? await APIClient.shared.unassignShiftDuty(id: a.id)
+                                                            await loadDashboard(forcePedometer: false)
+                                                        }
+                                                    } label: {
+                                                        Image(systemName: "xmark.circle.fill")
+                                                            .font(.caption2)
+                                                    }
+                                                }
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 2)
+                                                .background(Color.blue.opacity(0.14), in: Capsule())
+                                                .foregroundStyle(.blue)
+                                            }
+                                        }
+                                    }
+                                }
+                                Spacer()
+                            }
+                        }
+                        .buttonStyle(.plain)
+
+                        if (item.max_people ?? 0) > (item.assignments?.count ?? 0) {
+                            Button {
+                                assigningDutyItem = item
+                            } label: {
+                                Image(systemName: "person.badge.plus")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.blue)
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
-                    .buttonStyle(.plain)
+                }
+            }
+
+            if let people = duties.people_summary, !people.isEmpty {
+                Divider()
+                Text("Баллы за смену")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                ForEach(people) { p in
+                    HStack {
+                        Text("\(p.person_name)\(p.ward_number?.isEmpty == false ? " (п.\(p.ward_number!))" : "")")
+                            .font(.caption)
+                        Spacer()
+                        Text("\(p.points) б. (\(p.tasks_count) зад.)")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.blue)
+                            .monospacedDigit()
+                    }
                 }
             }
         }
@@ -1040,5 +1111,75 @@ struct QuickSkipSheet: View {
         )
         await onSaved()
         await MainActor.run { dismiss() }
+    }
+}
+
+struct AssignDutyPersonSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let item: ShiftDutyItem
+    let workDate: String
+    let recentPeople: [RecentDutyPerson]
+    let onSaved: () async -> Void
+
+    @State private var personName: String = ""
+    @State private var wardNumber: String = ""
+    @State private var points: Int = 5
+    @State private var isSaving: Bool = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section(item.label) {
+                    TextField("Фамилия / имя", text: $personName)
+                    TextField("Номер палаты", text: $wardNumber)
+                        .keyboardType(.numberPad)
+                    Stepper("Баллы: \(points)", value: $points, in: 0...50, step: 1)
+                        .monospacedDigit()
+                }
+
+                if !recentPeople.isEmpty {
+                    Section("Недавние дежурные") {
+                        ForEach(recentPeople.prefix(10)) { p in
+                            Button {
+                                personName = p.person_name
+                                wardNumber = p.ward_number ?? ""
+                            } label: {
+                                HStack {
+                                    Text(p.person_name).foregroundStyle(.primary)
+                                    Spacer()
+                                    if let w = p.ward_number, !w.isEmpty {
+                                        Text("Палата \(w)")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Назначить дежурного")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Назначить") {
+                        Task {
+                            isSaving = true
+                            try? await APIClient.shared.assignShiftDuty(
+                                taskKey: item.key,
+                                personName: personName.trimmingCharacters(in: .whitespaces),
+                                wardNumber: wardNumber.trimmingCharacters(in: .whitespaces),
+                                points: points,
+                                workDate: workDate
+                            )
+                            await onSaved()
+                            await MainActor.run { dismiss() }
+                        }
+                    }
+                    .disabled(isSaving || personName.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+        }
     }
 }

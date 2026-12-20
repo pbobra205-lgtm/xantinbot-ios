@@ -95,10 +95,11 @@ struct LockScreenView: View {
     }
 }
 
-// MARK: - PIN Login Screen
+// MARK: - Login Screen
 
 struct LoginView: View {
     @Environment(AppState.self) private var appState
+    @State private var login: String = UserDefaults.standard.string(forKey: "xantin_last_login") ?? ""
     @State private var pin: String = ""
     @State private var serverURL: String = SharedCache.baseURLString
     @State private var isLoading: Bool = false
@@ -115,7 +116,7 @@ struct LoginView: View {
                             .foregroundStyle(.tint)
                         Text("XantinBot")
                             .font(.largeTitle.weight(.bold))
-                        Text("Введите PIN-код для входа")
+                        Text("Введите логин и пароль для входа")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
@@ -125,10 +126,13 @@ struct LoginView: View {
                 }
 
                 Section("Авторизация") {
-                    SecureField("PIN-код", text: $pin)
-                        .keyboardType(.numberPad)
+                    TextField("Логин (пусто — владелец по PIN)", text: $login)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .textContentType(.username)
+
+                    SecureField("Пароль или PIN-код", text: $pin)
                         .textContentType(.password)
-                        .monospacedDigit()
 
                     if showServerField {
                         TextField("URL сервера", text: $serverURL)
@@ -181,8 +185,17 @@ struct LoginView: View {
         isLoading = true
         errorMessage = nil
         SharedCache.baseURLString = serverURL
+        let trimmedLogin = login.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
-            try await APIClient.shared.login(pin: pin.trimmingCharacters(in: .whitespaces))
+            try await APIClient.shared.login(
+                login: trimmedLogin,
+                pin: pin.trimmingCharacters(in: .whitespaces)
+            )
+            if !trimmedLogin.isEmpty {
+                UserDefaults.standard.set(trimmedLogin, forKey: "xantin_last_login")
+            } else {
+                UserDefaults.standard.removeObject(forKey: "xantin_last_login")
+            }
             await MainActor.run {
                 appState.isAuthenticated = true
                 isLoading = false
