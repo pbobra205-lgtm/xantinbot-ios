@@ -1,0 +1,75 @@
+name: Build iOS IPA (SideStore)
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'ios/**'
+      - '.github/workflows/build-ios.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-ipa:
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Verify Xcode version
+        run: xcodebuild -version
+
+      - name: Build unsigned Release app + WidgetKit extension
+        working-directory: ios
+        run: |
+          xcodebuild build \
+            -project XantinBot.xcodeproj \
+            -scheme XantinBot \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=NO
+
+      - name: Package XantinBot.ipa for SideStore
+        working-directory: ios
+        run: |
+          APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/XantinBot.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "Error: XantinBot.app not found at $APP_PATH"
+            exit 1
+          fi
+
+          # Ensure WidgetKit extension is embedded
+          ls -la "$APP_PATH/PlugIns" || true
+
+          rm -rf build/Payload build/XantinBot.ipa
+          mkdir -p build/Payload
+          cp -R "$APP_PATH" build/Payload/XantinBot.app
+
+          # Remove any stale code signature artifacts so SideStore signs cleanly
+          rm -rf build/Payload/XantinBot.app/_CodeSignature
+          rm -rf build/Payload/XantinBot.app/PlugIns/XantinBotWidgets.appex/_CodeSignature
+
+          cd build
+          zip -r -y XantinBot.ipa Payload
+          ls -lh XantinBot.ipa
+
+      - name: Upload XantinBot.ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: XantinBot-iOS-IPA
+          path: ios/build/XantinBot.ipa
+          retention-days: 30
