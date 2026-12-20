@@ -12,6 +12,7 @@ struct FinanceView: View {
     @State private var receiptPhotoItem: PhotosPickerItem?
     @State private var payHaptic: Int = 0
     @State private var toastMessage: String?
+    @State private var loadError: String?
 
     @State private var expensePendingDelete: ExpenseItem?
 
@@ -60,8 +61,8 @@ struct FinanceView: View {
                     }
 
                     // Expenses by category summary + list
-                    if let summary = fin.expenses_summary, !summary.isEmpty {
-                        Section("Траты за месяц по категориям") {
+                    if let summary = fin.expenses_summary?.by_category, !summary.isEmpty {
+                        Section {
                             ForEach(summary) { item in
                                 HStack {
                                     Text(item.category).font(.subheadline)
@@ -70,6 +71,12 @@ struct FinanceView: View {
                                         .font(.subheadline.weight(.semibold))
                                         .monospacedDigit()
                                 }
+                            }
+                        } header: {
+                            if let tot = fin.expenses_summary?.total {
+                                Text("Траты за месяц · \(Formatters.rub(tot))")
+                            } else {
+                                Text("Траты за месяц по категориям")
                             }
                         }
                     }
@@ -173,6 +180,22 @@ struct FinanceView: View {
                                 }
                             }
                         }
+                    }
+                } else if let err = loadError {
+                    Section {
+                        VStack(spacing: 12) {
+                            ContentUnavailableView(
+                                "Не удалось загрузить финансы",
+                                systemImage: "exclamationmark.triangle",
+                                description: Text(err)
+                            )
+                            Button("Повторить") {
+                                Task { await loadFinance() }
+                            }
+                            .buttonStyle(.borderedProminent)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
                     }
                 } else {
                     Section {
@@ -332,13 +355,14 @@ struct FinanceView: View {
     @ViewBuilder
     private func loansSection(_ fin: FinanceResponse) -> some View {
         Section("Кредиты и рассрочки (\(fin.loans.count))") {
-            if let progressList = fin.loans_progress, !progressList.isEmpty {
+            let progressList = fin.loansProgressList
+            if !progressList.isEmpty {
                 ForEach(progressList) { item in
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
                             Text(item.bank).font(.subheadline.weight(.semibold))
                             Spacer()
-                            Text("Осталось \(Formatters.rub(item.remaining_amount ?? 0))")
+                            Text("Осталось \(Formatters.rub(item.effectiveRemaining))")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .monospacedDigit()
@@ -398,12 +422,20 @@ struct FinanceView: View {
     // MARK: - Actions
 
     private func loadFinance() async {
+        loadError = nil
         do {
             let res = try await APIClient.shared.fetchFinance()
-            await MainActor.run { self.finance = res }
+            await MainActor.run {
+                self.finance = res
+                self.loadError = nil
+            }
         } catch APIError.unauthorized {
             await MainActor.run { appState.handleUnauthorized() }
-        } catch {}
+        } catch {
+            await MainActor.run {
+                self.loadError = error.localizedDescription
+            }
+        }
     }
 
     private func processReceipt(qr: String?, imageData: Data?) async {

@@ -1,3 +1,4 @@
+import CoreSpotlight
 import SwiftUI
 
 struct MainTabView: View {
@@ -38,6 +39,12 @@ struct MainTabView: View {
                 .tag(MainTab.health)
         }
         .sensoryFeedback(.selection, trigger: state.selectedTab)
+        .onContinueUserActivity(CSSearchableItemActionType) { activity in
+            if let uid = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String,
+               let target = SpotlightIndexer.targetTab(forUniqueIdentifier: uid) {
+                state.selectedTab = target
+            }
+        }
         .sheet(isPresented: $state.showSettings) {
             SettingsView()
                 .environment(appState)

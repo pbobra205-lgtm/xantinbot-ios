@@ -183,6 +183,35 @@ struct DashboardHealth: Codable, Hashable {
 
 // MARK: - Dashboard
 
+struct ShiftDutyAssignment: Codable, Identifiable, Hashable {
+    let id: Int
+    let person_name: String
+    let ward_number: String?
+    let points: Int?
+}
+
+struct ShiftDutyItem: Codable, Identifiable, Hashable {
+    var id: String { key }
+    let key: String
+    let time: String?
+    let label: String
+    let done: Bool
+    let max_people: Int?
+    let assignments: [ShiftDutyAssignment]?
+}
+
+struct ShiftDutyGroup: Codable, Hashable {
+    let title: String
+    let general: String?
+    let items: [ShiftDutyItem]
+}
+
+struct ShiftDutiesPayload: Codable, Hashable {
+    let post1: ShiftDutyGroup?
+    let post2: ShiftDutyGroup?
+    let routine: ShiftDutyGroup?
+}
+
 struct DashboardResponse: Codable {
     let today: String
     let real_today: String
@@ -195,6 +224,7 @@ struct DashboardResponse: Codable {
     let classes_today: [ClassItem]
     let upcoming_tasks: [StudyTask]
     let shifts_today: [WorkShift]
+    let shift_duties: ShiftDutiesPayload?
     let gigs_today: [SideGig]
     let events_today: [EventItem]
     let skip_stats: SkipStats?
@@ -343,7 +373,7 @@ struct FinanceIncome: Codable, Hashable {
 
 struct LoanBankProgress: Codable, Identifiable, Hashable {
     var id: String { bank }
-    let bank: String
+    var bank: String
     let paid_count: Int?
     let total_count: Int?
     let paid_amount: Double?
@@ -351,8 +381,31 @@ struct LoanBankProgress: Codable, Identifiable, Hashable {
     let remaining_amount: Double?
     let percent: Double?
 
+    var effectiveRemaining: Double {
+        if let rem = remaining_amount { return rem }
+        return max(0, (total_amount ?? 0) - (paid_amount ?? 0))
+    }
+
     enum CodingKeys: String, CodingKey {
         case bank, loan_name, paid_count, total_count, paid_amount, total_amount, remaining_amount, percent
+    }
+
+    init(
+        bank: String,
+        paid_count: Int?,
+        total_count: Int?,
+        paid_amount: Double?,
+        total_amount: Double?,
+        remaining_amount: Double?,
+        percent: Double?
+    ) {
+        self.bank = bank
+        self.paid_count = paid_count
+        self.total_count = total_count
+        self.paid_amount = paid_amount
+        self.total_amount = total_amount
+        self.remaining_amount = remaining_amount
+        self.percent = percent
     }
 
     init(from decoder: Decoder) throws {
@@ -405,6 +458,11 @@ struct ExpenseCategorySummary: Codable, Identifiable, Hashable {
     let count: Int?
 }
 
+struct ExpensesSummary: Codable, Hashable {
+    let total: Double?
+    let by_category: [ExpenseCategorySummary]?
+}
+
 struct FinanceResponse: Codable {
     let settings: UserSettings?
     let forecast: SalaryForecast?
@@ -412,10 +470,25 @@ struct FinanceResponse: Codable {
     let snapshots: [AccountSnapshot]
     let goals: [FinancialGoal]
     let loans: [LoanPayment]
-    let loans_progress: [LoanBankProgress]?
+    let loans_progress: [String: LoanBankProgress]?
     let debts: [DebtItem]
     let expenses: [ExpenseItem]
-    let expenses_summary: [ExpenseCategorySummary]?
+    let expenses_summary: ExpensesSummary?
+
+    var loansProgressList: [LoanBankProgress] {
+        guard let dict = loans_progress else { return [] }
+        return dict.map { key, val in
+            LoanBankProgress(
+                bank: key,
+                paid_count: val.paid_count,
+                total_count: val.total_count,
+                paid_amount: val.paid_amount,
+                total_amount: val.total_amount,
+                remaining_amount: val.remaining_amount,
+                percent: val.percent
+            )
+        }.sorted { $0.bank < $1.bank }
+    }
 }
 
 struct ReceiptLineItem: Codable, Identifiable, Hashable {
@@ -515,6 +588,28 @@ struct WeightLog: Codable, Identifiable, Hashable {
     let weight_kg: Double
 }
 
+struct MusicWeekSummary: Codable, Hashable {
+    let track_of_week: String?
+    let top_artists: [String]?
+    let active_days: Int?
+    let total_minutes: Double?
+    let avg_steps_with_music: Int?
+    let avg_steps_without_music: Int?
+}
+
+struct AIQuickInputResponse: Codable {
+    let ok: Bool?
+    let count: Int?
+    let summary: [String]?
+    let error: String?
+}
+
+struct AIWeeklyDigestResponse: Codable {
+    let ok: Bool?
+    let digest: String?
+    let error: String?
+}
+
 struct HealthResponse: Codable {
     let today: String
     let real_today: String
@@ -529,6 +624,7 @@ struct HealthResponse: Codable {
     let activity_bonus: ActivityBonus?
     let history_7d: [History7Day]
     let weight_logs: [WeightLog]
+    let music_week: MusicWeekSummary?
 }
 
 struct FoodSearchItem: Codable, Identifiable, Hashable {

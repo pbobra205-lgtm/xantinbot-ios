@@ -1,3 +1,4 @@
+import ActivityKit
 import AppIntents
 import SwiftUI
 import WidgetKit
@@ -333,10 +334,126 @@ struct XantinLockScreenWidget: Widget {
     }
 }
 
+// MARK: - Live Activity & Dynamic Island Widget
+
+struct XantinLiveActivityWidget: Widget {
+    var body: some WidgetConfiguration {
+        ActivityConfiguration(for: XantinLiveActivityAttributes.self) { context in
+            // Lock Screen / Banner presentation
+            HStack(spacing: 12) {
+                Image(systemName: iconName(for: context.state.mode))
+                    .font(.title2.weight(.semibold))
+                    .foregroundStyle(accentColor(for: context.state.mode))
+                    .frame(width: 38, height: 38)
+                    .background(accentColor(for: context.state.mode).opacity(0.16), in: Circle())
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(context.state.title)
+                        .font(.headline)
+                        .lineLimit(1)
+                    Text(context.state.subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 8)
+
+                VStack(alignment: .trailing, spacing: 2) {
+                    if context.state.mode == "class" {
+                        Text(timerInterval: context.state.startDate...context.state.endDate, countsDown: true)
+                            .font(.headline.weight(.bold))
+                            .monospacedDigit()
+                            .foregroundStyle(.blue)
+                    } else {
+                        Text(context.state.startDate, style: .timer)
+                            .font(.headline.weight(.bold))
+                            .monospacedDigit()
+                            .foregroundStyle(accentColor(for: context.state.mode))
+                    }
+                    Text(context.state.metricText)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+            }
+            .padding(14)
+            .activityBackgroundTint(Color(.secondarySystemBackground))
+        } dynamicIsland: { context in
+            DynamicIsland {
+                DynamicIslandExpandedRegion(.leading) {
+                    Label(context.state.title, systemImage: iconName(for: context.state.mode))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(accentColor(for: context.state.mode))
+                        .lineLimit(1)
+                }
+                DynamicIslandExpandedRegion(.trailing) {
+                    Text(context.state.metricText)
+                        .font(.caption.weight(.bold))
+                        .monospacedDigit()
+                }
+                DynamicIslandExpandedRegion(.bottom) {
+                    HStack {
+                        Text(context.state.subtitle)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        Spacer()
+                        if context.state.mode == "class" {
+                            Text(timerInterval: context.state.startDate...context.state.endDate, countsDown: true)
+                                .font(.caption.weight(.bold))
+                                .monospacedDigit()
+                        } else {
+                            Text(context.state.startDate, style: .timer)
+                                .font(.caption.weight(.bold))
+                                .monospacedDigit()
+                        }
+                    }
+                }
+            } compactLeading: {
+                Image(systemName: iconName(for: context.state.mode))
+                    .foregroundStyle(accentColor(for: context.state.mode))
+            } compactTrailing: {
+                if context.state.mode == "class" {
+                    Text(timerInterval: context.state.startDate...context.state.endDate, countsDown: true)
+                        .font(.caption2.weight(.bold))
+                        .monospacedDigit()
+                        .frame(maxWidth: 46)
+                } else {
+                    Text(context.state.startDate, style: .timer)
+                        .font(.caption2.weight(.bold))
+                        .monospacedDigit()
+                        .frame(maxWidth: 46)
+                }
+            } minimal: {
+                Image(systemName: iconName(for: context.state.mode))
+                    .foregroundStyle(accentColor(for: context.state.mode))
+            }
+        }
+    }
+
+    private func iconName(for mode: String) -> String {
+        switch mode {
+        case "shift": return "cross.case.fill"
+        case "sleep": return "bed.double.fill"
+        default: return "graduationcap.fill"
+        }
+    }
+
+    private func accentColor(for mode: String) -> Color {
+        switch mode {
+        case "shift": return .green
+        case "sleep": return .indigo
+        default: return .blue
+        }
+    }
+}
+
 @main
 struct XantinBotWidgetsBundle: WidgetBundle {
     var body: some Widget {
         XantinHomeWidget()
         XantinLockScreenWidget()
+        XantinLiveActivityWidget()
     }
 }

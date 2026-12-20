@@ -5,9 +5,19 @@ struct DashboardView: View {
     @State private var dayOffset: Int = 0 // -1 = Вчера, 0 = Сегодня, 1 = Завтра
     @State private var dashboard: DashboardResponse? = SharedCache.load(DashboardResponse.self, forKey: "dashboard")
     @State private var pedometer = PedometerManager.shared
+    @State private var offlineQueue = OfflineQueueManager.shared
+    @State private var liveActivity = LiveActivityManager.shared
     @State private var isRefreshing: Bool = false
     @State private var toastMessage: String?
     @State private var waterHapticTrigger: Int = 0
+
+    // AI Quick Input & Weekly Digest
+    @State private var aiInputText: String = ""
+    @State private var isSendingAI: Bool = false
+    @State private var showDigestSheet: Bool = false
+    @State private var digestText: String?
+    @State private var isLoadingDigest: Bool = false
+    @State private var selectedDutyTab: Int = 0 // 0=1-й пост, 1=2-й пост, 2=Распорядок
 
     // Quick action sheets
     @State private var showQuickExpense: Bool = false
@@ -39,12 +49,43 @@ struct DashboardView: View {
                     }
                     .pickerStyle(.segmented)
 
+                    // Offline / Pending Sync Banner
+                    if !offlineQueue.isOnline || offlineQueue.pendingCount > 0 {
+                        HStack(spacing: 10) {
+                            Image(systemName: offlineQueue.isOnline ? "arrow.triangle.2.circlepath.circle.fill" : "wifi.slash")
+                                .foregroundStyle(offlineQueue.isOnline ? .blue : .orange)
+                            Text(
+                                !offlineQueue.isOnline
+                                    ? "Офлайн-режим · действия сохранятся в очередь (\(offlineQueue.pendingCount))"
+                                    : "Ожидает синхронизации: \(offlineQueue.pendingCount)"
+                            )
+                            .font(.caption.weight(.medium))
+                            Spacer()
+                            if offlineQueue.isOnline && offlineQueue.pendingCount > 0 {
+                                Button("Отправить") {
+                                    Task { await offlineQueue.flush(); await loadDashboard(forcePedometer: false) }
+                                }
+                                .font(.caption.weight(.bold))
+                            }
+                        }
+                        .padding(12)
+                        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
+                    }
+
                     if let dash = dashboard {
-                        // Weather & Day Status Card
+                        // Weather & Day Status Card + Live Activity Controls
                         weatherStatusCard(dash)
+
+                        // Quick AI One-Line Input + Weekly Digest
+                        aiQuickInputCard()
 
                         // Apple Fitness-style Daily Rings
                         activityRingsCard(dash)
+
+                        // Shift Duties Checklist (only on shift days)
+                        if let duties = dash.shift_duties {
+                            shiftDutiesCard(duties, workDate: dash.today)
+                        }
 
                         // Summary Cards (clickable -> switch tab)
                         studySummaryCard(dash)
@@ -160,6 +201,30 @@ struct DashboardView: View {
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
             }
+            .sheet(isPresented: $showDigestSheet) {
+                NavigationStack {
+                    ScrollView {
+                        if isLoadingDigest {
+                            ProgressView("ИИ собирает дайджест недели…")
+                                .padding(.top, 48)
+                        } else if let text = digestText {
+                            Text(text)
+                                .font(.body)
+                                .padding(16)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                    .navigationTitle("ИИ-дайджест недели")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Готово") { showDigestSheet = false }
+                        }
+                    }
+                }
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+            }
         }
     }
 
@@ -199,6 +264,156 @@ struct DashboardView: View {
                 Text(hint)
                     .font(.caption)
                     .foregroundStyle(.blue)
+            }
+
+            // Dynamic Island / Live Activity quick toggle
+            if dayOffset == 0 && (!dash.shifts_today.isEmpty || !dash.classes_today.isEmpty || liveActivity.activeMode != nil) {
+                HStack(spacing: 8) {
+                    if let shift = dash.shifts_today.first {
+                        Button {
+                            liveActivity.startShiftActivity(shift: shift)
+                            showToast("Live Activity смены запущена")
+                        } label: {
+                            Label("Смена на экран", systemImage: "platter.filled.top.and.arrow.up.iphone")
+                                .font(.caption2.weight(.semibold))
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(.green)
+                        .controlSize(.mini)
+                    } else if let cls = dash.classes_today.first {
+                        Button {
+                            liveActivity.startClassActivity(cls: cls)
+                            showToast("Live Activity пары запущена")
+                        } label: {
+                            Label("Пара на экран", systemImage: "platter.filled.top.and.arrow.up.iphone")
+                                .font(.caption2.weight(.semibold))
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(.blue)
+                        .controlSize(.mini)
+                    }
+
+                    if liveActivity.activeMode != nil {
+                        Button("Скрыть") {
+                            liveActivity.stopAllActivities()
+                            showToast("Live Activity остановлена")
+                        }
+                        .font(.caption2.weight(.semibold))
+                        .buttonStyle(.bordered)
+                        .tint(.secondary)
+                        .controlSize(.mini)
+                    }
+                    Spacer()
+                }
+                .padding(.top, 2)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18))
+    }
+
+    @ViewBuilder
+    private func aiQuickInputCard() -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Label("Быстрый ИИ-ввод", systemImage: "sparkles")
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                Button {
+                    showDigestSheet = true
+                    Task { await loadWeeklyDigest() }
+                } label: {
+                    Label("Дайджест", systemImage: "doc.text.magnifyingglass")
+                        .font(.caption.weight(.semibold))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+            }
+
+            HStack(spacing: 8) {
+                TextField("Напр: кофе 250₽ и банан 120г", text: $aiInputText)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.subheadline)
+                    .submitLabel(.send)
+                    .onSubmit {
+                        Task { await submitAIQuickInput() }
+                    }
+                Button {
+                    Task { await submitAIQuickInput() }
+                } label: {
+                    if isSendingAI {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "arrow.up.circle.fill")
+                            .font(.title2)
+                    }
+                }
+                .disabled(isSendingAI || aiInputText.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        }
+        .padding(14)
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18))
+    }
+
+    @ViewBuilder
+    private func shiftDutiesCard(_ duties: ShiftDutiesPayload, workDate: String) -> some View {
+        let group: ShiftDutyGroup? = {
+            switch selectedDutyTab {
+            case 0: return duties.post1
+            case 1: return duties.post2
+            default: return duties.routine
+            }
+        }()
+
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("Чек-лист смены", systemImage: "checklist")
+                    .font(.headline)
+                Spacer()
+                if let gen = group?.general, !gen.isEmpty {
+                    Text(gen)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+
+            Picker("Пост", selection: $selectedDutyTab) {
+                Text("1-й пост").tag(0)
+                Text("2-й пост").tag(1)
+                Text("Распорядок").tag(2)
+            }
+            .pickerStyle(.segmented)
+
+            if let items = group?.items {
+                ForEach(items) { item in
+                    Button {
+                        Task {
+                            try? await APIClient.shared.toggleShiftChecklist(taskKey: item.key, workDate: workDate)
+                            await loadDashboard(forcePedometer: false)
+                        }
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: item.done ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(item.done ? .green : .secondary)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(item.label)
+                                    .font(.subheadline)
+                                    .foregroundStyle(item.done ? .secondary : .primary)
+                                    .strikethrough(item.done)
+                                if let t = item.time, !t.isEmpty {
+                                    Text(t)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .monospacedDigit()
+                                }
+                            }
+                            Spacer()
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
             }
         }
         .padding(16)
@@ -489,6 +704,7 @@ struct DashboardView: View {
                 self.dashboard = res
                 self.isRefreshing = false
             }
+            SpotlightIndexer.indexDashboard(res)
             await LocalNotificationManager.shared.rescheduleAll(
                 loans: res.upcoming_loans,
                 shifts: res.shifts_today,
@@ -510,8 +726,46 @@ struct DashboardView: View {
             let res = try await APIClient.shared.addWater(deltaMl: ml, date: selectedDateISO)
             await loadDashboard(forcePedometer: false)
             showToast("Вода: \(res.water_ml) мл")
+        } catch APIError.networkError {
+            offlineQueue.enqueueWater(deltaMl: ml, dateISO: selectedDateISO)
+            showToast("Офлайн: +\(ml) мл в очереди")
         } catch {
             showToast("Ошибка: \(error.localizedDescription)")
+        }
+    }
+
+    private func submitAIQuickInput() async {
+        let trimmed = aiInputText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        isSendingAI = true
+        do {
+            let res = try await APIClient.shared.aiQuickInput(text: trimmed)
+            await MainActor.run {
+                self.aiInputText = ""
+                self.isSendingAI = false
+            }
+            let summary = res.summary?.joined(separator: "; ") ?? "Готово"
+            showToast(summary)
+            await loadDashboard(forcePedometer: false)
+        } catch {
+            await MainActor.run { self.isSendingAI = false }
+            showToast("ИИ: \(error.localizedDescription)")
+        }
+    }
+
+    private func loadWeeklyDigest() async {
+        isLoadingDigest = true
+        do {
+            let txt = try await APIClient.shared.fetchWeeklyDigest()
+            await MainActor.run {
+                self.digestText = txt
+                self.isLoadingDigest = false
+            }
+        } catch {
+            await MainActor.run {
+                self.digestText = "Не удалось загрузить дайджест: \(error.localizedDescription)"
+                self.isLoadingDigest = false
+            }
         }
     }
 
@@ -634,6 +888,9 @@ struct QuickExpenseSheet: View {
         do {
             try await APIClient.shared.addExpense(amount: amount, category: category, note: note, date: Formatters.isoDate(date))
             await onSaved()
+            await MainActor.run { dismiss() }
+        } catch APIError.networkError {
+            OfflineQueueManager.shared.enqueueExpense(amount: amount, category: category, note: note, dateISO: Formatters.isoDate(date))
             await MainActor.run { dismiss() }
         } catch {
             await MainActor.run {

@@ -466,6 +466,7 @@ final class APIClient {
                 classes_today: cachedDash.classes_today,
                 upcoming_tasks: cachedDash.upcoming_tasks,
                 shifts_today: cachedDash.shifts_today,
+                shift_duties: cachedDash.shift_duties,
                 gigs_today: cachedDash.gigs_today,
                 events_today: cachedDash.events_today,
                 skip_stats: cachedDash.skip_stats,
@@ -602,5 +603,39 @@ final class APIClient {
 
     func disconnectYandexMusic() async throws {
         _ = try await request(OkResponse.self, method: "DELETE", path: "/api/music/disconnect")
+    }
+
+    // MARK: - Shift Checklist & AI Assistant
+
+    func toggleShiftChecklist(taskKey: String, workDate: String) async throws {
+        _ = try await request(
+            OkResponse.self,
+            method: "POST",
+            path: "/api/work/checklist/toggle",
+            body: ["task_key": taskKey, "work_date": workDate]
+        )
+    }
+
+    func aiQuickInput(text: String) async throws -> AIQuickInputResponse {
+        let res = try await request(
+            AIQuickInputResponse.self,
+            method: "POST",
+            path: "/api/ai/quick-input",
+            body: ["text": text]
+        )
+        reloadWidgets()
+        return res
+    }
+
+    func fetchWeeklyDigest() async throws -> String {
+        let res = try await request(
+            AIWeeklyDigestResponse.self,
+            method: "POST",
+            path: "/api/ai/weekly-digest"
+        )
+        guard let text = res.digest, !text.isEmpty else {
+            throw APIError.serverError(500, res.error ?? "Не удалось сформировать дайджест")
+        }
+        return text
     }
 }

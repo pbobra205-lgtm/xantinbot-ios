@@ -30,6 +30,14 @@
 	<string>Доступ к датчику движения нужен для автоматического подсчёта шагов за день и последние 7 дней.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Доступ к фото используется для загрузки снимков блюд, этикеток КБЖУ и скриншотов чеков.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Геолокация используется для автоматических напоминаний при приходе на смену в ГПБ №3 или в университет ВОЕНМЕХ.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>Фоновая геозона (Geofencing) отправляет локальное уведомление при входе в ГПБ №3 или ВОЕНМЕХ без расхода батареи.</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
+	<key>NSSupportsLiveActivitiesFrequentUpdates</key>
+	<true/>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

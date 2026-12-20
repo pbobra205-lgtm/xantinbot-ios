@@ -12,6 +12,8 @@ struct SettingsView: View {
     @State private var notifyLoans: Bool = SharedCache.notifyLoans
     @State private var notifyShifts: Bool = SharedCache.notifyShifts
     @State private var notifyEvening: Bool = SharedCache.notifyEveningHealth
+    @State private var geofence = GeofenceManager.shared
+    @State private var offlineQueue = OfflineQueueManager.shared
 
     @State private var settingsData: SettingsResponse?
     @State private var generatedVoiceToken: String?
@@ -95,6 +97,26 @@ struct SettingsView: View {
                             SharedCache.notifyEveningHealth = val
                             Task { await requestAndReschedule() }
                         }
+                }
+
+                Section("Геозоны и офлайн-очередь") {
+                    Toggle("Гео-уведомления (ГПБ №3 и ВОЕНМЕХ)", isOn: Binding(
+                        get: { geofence.isEnabled },
+                        set: { geofence.isEnabled = $0 }
+                    ))
+                    LabeledContent("Статус геозоны", value: geofence.authorizationStatusText)
+                        .font(.subheadline)
+
+                    LabeledContent("Офлайн-очередь", value: offlineQueue.pendingCount == 0 ? "Пусто" : "\(offlineQueue.pendingCount) действий")
+                        .font(.subheadline)
+                    if offlineQueue.pendingCount > 0 {
+                        Button("Синхронизировать очередь сейчас") {
+                            Task {
+                                await offlineQueue.flush()
+                                statusBanner = "Очередь синхронизирована"
+                            }
+                        }
+                    }
                 }
 
                 Section("Интеграции и iOS Команды") {

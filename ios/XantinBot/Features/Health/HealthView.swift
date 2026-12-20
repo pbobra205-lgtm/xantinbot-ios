@@ -139,6 +139,26 @@ struct HealthView: View {
                     } header: {
                         Text("Динамика веса")
                     }
+
+                    // Yandex Music Weekly Stats
+                    if let music = h.music_week, (music.total_minutes ?? 0) > 0 || (music.active_days ?? 0) > 0 {
+                        Section("Яндекс Музыка за неделю") {
+                            if let track = music.track_of_week, !track.isEmpty {
+                                LabeledContent("Трек недели", value: track)
+                            }
+                            if let mins = music.total_minutes {
+                                LabeledContent("Прослушано", value: "\(Int(round(mins))) мин (\(music.active_days ?? 0) дн.)")
+                                    .monospacedDigit()
+                            }
+                            if let artists = music.top_artists, !artists.isEmpty {
+                                LabeledContent("Топ-артисты", value: artists.joined(separator: ", "))
+                            }
+                            if let withM = music.avg_steps_with_music, withM > 0 {
+                                LabeledContent("Шаги с музыкой", value: "\(Formatters.int(withM)) / день")
+                                    .monospacedDigit()
+                            }
+                        }
+                    }
                 } else {
                     Section {
                         ProgressView("Загрузка здоровья…")
@@ -312,6 +332,7 @@ struct HealthView: View {
                 Button("Проснулся") {
                     Task {
                         let res = try? await APIClient.shared.wakeSleep()
+                        LiveActivityManager.shared.stopAllActivities()
                         await loadHealth(syncPedometer: false)
                         showToast(String(format: "Сон: %.1f ч", res?.sleep_hours ?? 0))
                     }
@@ -323,6 +344,7 @@ struct HealthView: View {
                 Button("Лёг спать") {
                     Task {
                         try? await APIClient.shared.startSleep()
+                        LiveActivityManager.shared.startSleepActivity()
                         await loadHealth(syncPedometer: false)
                         showToast("Спокойной ночи!")
                     }
