@@ -657,6 +657,13 @@ final class APIClient {
         reloadWidgets()
     }
 
+    func logSleep(start: String, end: String, date: String? = nil) async throws {
+        var body: [String: Any] = ["sleep_start": start, "sleep_end": end]
+        if let date { body["log_date"] = date }
+        _ = try await request(OkResponse.self, method: "POST", path: "/api/health/sleep", body: body)
+        reloadWidgets()
+    }
+
     @discardableResult
     func wakeSleep() async throws -> SleepWakeResponse {
         let res = try await request(SleepWakeResponse.self, method: "POST", path: "/api/health/sleep/wake")

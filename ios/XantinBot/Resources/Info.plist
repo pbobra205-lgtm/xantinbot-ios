@@ -28,6 +28,10 @@
 	<string>Face ID используется для защиты доступа к личным данным XantinBot.</string>
 	<key>NSMotionUsageDescription</key>
 	<string>Доступ к датчику движения нужен для автоматического подсчёта шагов за день и последние 7 дней.</string>
+	<key>NSHealthShareUsageDescription</key>
+	<string>XantinBot читает шаги, сон, вес, пульс и активные калории из Apple Health для автоматической синхронизации здоровья.</string>
+	<key>NSHealthUpdateUsageDescription</key>
+	<string>XantinBot записывает выпитую воду и калории/БЖУ в Apple Health.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Доступ к фото используется для загрузки снимков блюд, этикеток КБЖУ и скриншотов чеков.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>

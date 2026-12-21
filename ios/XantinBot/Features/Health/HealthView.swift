@@ -6,6 +6,7 @@ struct HealthView: View {
     @Environment(AppState.self) private var appState
     @State private var health: HealthResponse? = SharedCache.load(HealthResponse.self, forKey: "health")
     @State private var pedometer = PedometerManager.shared
+    @State private var healthKit = HealthKitManager.shared
     @State private var waterHaptic: Int = 0
     @State private var toastMessage: String?
 
@@ -18,18 +19,19 @@ struct HealthView: View {
     @State private var barcodePendingProduct: FoodSearchItem?
 
     private var effectiveSteps: Int {
-        max(health?.log?.steps ?? 0, pedometer.todaySteps)
+        max(health?.log?.steps ?? 0, pedometer.todaySteps, healthKit.todaySteps)
     }
 
     var body: some View {
         NavigationStack {
             List {
                 if let h = health {
-                    // Steps (CoreMotion) & Water & Sleep
+                    // Steps (CoreMotion + Apple Health) & Water & Sleep
                     Section("Сегодня") {
                         stepsRow(h)
                         waterRow(h)
                         sleepRow(h)
+                        appleHealthRow()
                     }
 
                     // Nutrition & Quick Actions
@@ -357,6 +359,49 @@ struct HealthView: View {
     }
 
     @ViewBuilder
+    private func appleHealthRow() -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Label("Apple Health", systemImage: "heart.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.pink)
+                if healthKit.isEnabled {
+                    let hrText = healthKit.latestHeartRateBPM.map { "Пульс \($0) уд/м · " } ?? ""
+                    Text("\(hrText)Актив. \(healthKit.activeKcal) ккал")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                } else {
+                    Text("Авто-синхронизация сна, веса и Apple Watch")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            Button(healthKit.isEnabled ? "Синхр." : "Подключить") {
+                Task {
+                    if healthKit.isEnabled {
+                        await healthKit.syncAllToServer()
+                        await loadHealth(syncPedometer: false)
+                        showToast(healthKit.lastSyncMessage ?? "Apple Health синхронизирован")
+                    } else {
+                        let ok = await healthKit.requestAuthorization()
+                        if ok {
+                            await loadHealth(syncPedometer: false)
+                            showToast("Apple Health подключён!")
+                        } else if let msg = healthKit.lastSyncMessage {
+                            showToast(msg)
+                        }
+                    }
+                }
+            }
+            .buttonStyle(.bordered)
+            .tint(.pink)
+            .controlSize(.small)
+        }
+    }
+
+    @ViewBuilder
     private func caloriesSummaryRow(_ h: HealthResponse) -> some View {
         let eaten = Int(round(h.totals.kcal ?? 0))
         let goal = h.body_metrics.target_kcal + (h.activity_bonus?.extra_kcal ?? 0)
@@ -448,6 +493,9 @@ struct HealthView: View {
     private func loadHealth(syncPedometer: Bool) async {
         if syncPedometer {
             await pedometer.syncLast7DaysToServer()
+            if healthKit.isEnabled {
+                await healthKit.syncAllToServer()
+            }
         }
         do {
             let res = try await APIClient.shared.fetchHealth()
@@ -459,6 +507,7 @@ struct HealthView: View {
 
     private func addWater(_ ml: Int) async {
         waterHaptic += 1
+        healthKit.saveWaterToHealth(ml: ml)
         if let res = try? await APIClient.shared.addWater(deltaMl: ml) {
             await loadHealth(syncPedometer: false)
             showToast("Вода: \(res.water_ml) мл")
@@ -647,6 +696,13 @@ struct ConfirmFoodPortionSheet: View {
                                 fat100: fat100,
                                 carbs100: carbs100,
                                 barcode: barcode
+                            )
+                            let factor = grams / 100.0
+                            HealthKitManager.shared.saveFoodToHealth(
+                                kcal: kcal100 * factor,
+                                protein: protein100 * factor,
+                                fat: fat100 * factor,
+                                carbs: carbs100 * factor
                             )
                             await onSaved()
                             await MainActor.run { dismiss() }

@@ -17,7 +17,7 @@ enum AppThemeOption: String, CaseIterable, Identifiable {
 }
 
 enum SharedCache {
-    static let appGroupID = "group.com.xantinbot.app"
+    static let appGroupID = "group.bbf1e3181bd63fd1.1"
     static let defaultBaseURL = "https://purely-brawny-hare.cloudpub.ru"
 
     private static let baseURLKey = "xantin_base_url"

@@ -286,6 +286,18 @@ struct XantinLockScreenView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .containerBackground(.clear, for: .widget)
 
+        case .accessoryInline:
+            if let cls = entry.dashboard?.classes_today.first {
+                let room = cls.room?.isEmpty == false ? " · \(cls.room!)" : ""
+                Label("\(cls.start_time) \(cls.subject)\(room)", systemImage: "graduationcap.fill")
+            } else if let shift = entry.dashboard?.shifts_today.first {
+                Label("Смена \(shift.start_time)–\(shift.end_time)", systemImage: "cross.case.fill")
+            } else if let perDay = entry.dashboard?.forecast?.per_day {
+                Label("\(Formatters.rub(perDay))/дн · \(Formatters.int(entry.steps)) ш.", systemImage: "sparkles")
+            } else {
+                Label("\(Formatters.int(entry.steps)) шагов", systemImage: "figure.walk")
+            }
+
         default:
             XantinSmallWidgetView(entry: entry)
         }
@@ -315,6 +327,18 @@ struct XantinAdaptiveHomeView: View {
         switch family {
         case .systemMedium:
             XantinMediumWidgetView(entry: entry)
+        case .accessoryInline:
+            if let cls = entry.dashboard?.classes_today.first {
+                let room = cls.room?.isEmpty == false ? " · \(cls.room!)" : ""
+                Label("\(cls.start_time) \(cls.subject)\(room)", systemImage: "graduationcap.fill")
+            } else if let shift = entry.dashboard?.shifts_today.first {
+                Label("Смена \(shift.start_time)–\(shift.end_time)", systemImage: "cross.case.fill")
+            } else if let perDay = entry.dashboard?.forecast?.per_day {
+                Label("\(Formatters.rub(perDay))/дн · \(Formatters.int(entry.steps)) ш.", systemImage: "sparkles")
+            } else {
+                Label("\(Formatters.int(entry.steps)) шагов", systemImage: "figure.walk")
+            }
+
         default:
             XantinSmallWidgetView(entry: entry)
         }
@@ -329,8 +353,8 @@ struct XantinLockScreenWidget: Widget {
             XantinLockScreenView(entry: entry)
         }
         .configurationDisplayName("XantinBot — Экран блокировки")
-        .description("Ближайшая пара/смена и прогресс шагов на экране блокировки.")
-        .supportedFamilies([.accessoryRectangular, .accessoryCircular])
+        .description("Ближайшая пара/смена, строка над часами и прогресс шагов на экране блокировки.")
+        .supportedFamilies([.accessoryRectangular, .accessoryCircular, .accessoryInline])
     }
 }
 
@@ -453,7 +477,15 @@ struct XantinLiveActivityWidget: Widget {
 struct XantinBotWidgetsBundle: WidgetBundle {
     var body: some Widget {
         XantinHomeWidget()
+        XantinFullDayLargeWidget()
+        XantinFinanceWidget()
+        XantinStudyWidget()
+        XantinHealthWidget()
         XantinLockScreenWidget()
         XantinLiveActivityWidget()
+        if #available(iOS 18.0, *) {
+            XantinWaterControlWidget()
+            XantinSleepControlWidget()
+        }
     }
 }

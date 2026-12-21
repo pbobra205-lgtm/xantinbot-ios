@@ -33,7 +33,7 @@ struct DashboardView: View {
     private var effectiveSteps: Int {
         let serverSteps = dashboard?.health_today.steps ?? 0
         if dayOffset == 0 {
-            return max(serverSteps, pedometer.todaySteps)
+            return max(serverSteps, pedometer.todaySteps, HealthKitManager.shared.todaySteps)
         }
         return serverSteps
     }
@@ -764,9 +764,13 @@ struct DashboardView: View {
     private func loadDashboard(forcePedometer: Bool) async {
         isRefreshing = true
         if forcePedometer {
-            let steps = await pedometer.fetchTodaySteps()
-            if steps > 0 {
-                try? await APIClient.shared.logSteps(steps: steps, date: Formatters.todayISO())
+            if HealthKitManager.shared.isEnabled {
+                await HealthKitManager.shared.syncAllToServer()
+            } else {
+                let steps = await pedometer.fetchTodaySteps()
+                if steps > 0 {
+                    try? await APIClient.shared.logSteps(steps: steps, date: Formatters.todayISO())
+                }
             }
         }
         do {
@@ -793,6 +797,7 @@ struct DashboardView: View {
 
     private func quickAddWater(_ ml: Int) async {
         waterHapticTrigger += 1
+        HealthKitManager.shared.saveWaterToHealth(ml: ml)
         do {
             let res = try await APIClient.shared.addWater(deltaMl: ml, date: selectedDateISO)
             await loadDashboard(forcePedometer: false)

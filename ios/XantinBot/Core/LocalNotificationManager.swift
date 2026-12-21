@@ -64,6 +64,7 @@ final class LocalNotificationManager {
                 content.title = "Платёж по кредиту через \(daysBefore) дн."
                 content.body = "\(loan.loan_name) — до \(Formatters.shortRuDate(loan.due_date)). Откройте приложение для деталей."
                 content.sound = .default
+                content.interruptionLevel = (daysBefore <= 1) ? .timeSensitive : .active
 
                 let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
                 let req = UNNotificationRequest(
@@ -92,6 +93,7 @@ final class LocalNotificationManager {
             content.title = "Завтра смена в \(shift.start_time)"
             content.body = "\(shift.note?.isEmpty == false ? shift.note! : "Рабочая смена") (\(shift.start_time)–\(shift.end_time))"
             content.sound = .default
+            content.interruptionLevel = .timeSensitive
 
             let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
             let req = UNNotificationRequest(

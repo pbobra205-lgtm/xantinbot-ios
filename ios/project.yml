@@ -48,7 +48,10 @@ targets:
       path: XantinBot/Resources/XantinBot.entitlements
       properties:
         com.apple.security.application-groups:
-          - group.com.xantinbot.app
+          - group.bbf1e3181bd63fd1.1
+        com.apple.developer.healthkit: true
+        com.apple.developer.healthkit.background-delivery: true
+        com.apple.developer.usernotifications.time-sensitive: true
 
   XantinBotWidgets:
     type: app-extension
@@ -79,7 +82,7 @@ targets:
       path: XantinBotWidgets/XantinBotWidgets.entitlements
       properties:
         com.apple.security.application-groups:
-          - group.com.xantinbot.app
+          - group.bbf1e3181bd63fd1.1
 
 schemes:
   XantinBot:

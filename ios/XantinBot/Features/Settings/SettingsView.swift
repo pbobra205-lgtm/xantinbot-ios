@@ -14,6 +14,7 @@ struct SettingsView: View {
     @State private var notifyEvening: Bool = SharedCache.notifyEveningHealth
     @State private var geofence = GeofenceManager.shared
     @State private var offlineQueue = OfflineQueueManager.shared
+    @State private var healthKit = HealthKitManager.shared
 
     @State private var settingsData: SettingsResponse?
     @State private var generatedVoiceToken: String?
@@ -97,6 +98,27 @@ struct SettingsView: View {
                             SharedCache.notifyEveningHealth = val
                             Task { await requestAndReschedule() }
                         }
+                }
+
+                Section("Apple Health (HealthKit)") {
+                    LabeledContent("Статус", value: healthKit.isEnabled ? "Подключён" : "Отключён")
+                        .font(.subheadline)
+                    if let msg = healthKit.lastSyncMessage {
+                        Text(msg)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Button(healthKit.isEnabled ? "Синхронизировать Apple Health сейчас" : "Подключить Apple Health") {
+                        Task {
+                            if healthKit.isEnabled {
+                                await healthKit.syncAllToServer()
+                                statusBanner = healthKit.lastSyncMessage ?? "Синхронизация завершена"
+                            } else {
+                                let ok = await healthKit.requestAuthorization()
+                                statusBanner = ok ? "Apple Health подключён" : (healthKit.lastSyncMessage ?? "Нет доступа")
+                            }
+                        }
+                    }
                 }
 
                 Section("Dynamic Island и Live Activities") {
