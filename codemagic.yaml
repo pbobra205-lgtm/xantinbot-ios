@@ -1,0 +1,42 @@
+workflows:
+  ios-ipa-build:
+    name: Build XantinBot IPA
+    max_build_duration: 30
+    instance_type: mac_mini_m2
+    environment:
+      xcode: latest
+    scripts:
+      - name: Install XcodeGen
+        script: |
+          brew install xcodegen
+      - name: Generate Xcode project
+        script: |
+          cd ios
+          xcodegen generate
+      - name: Build unsigned Release app + WidgetKit extension
+        script: |
+          cd ios
+          xcodebuild build \
+            -project XantinBot.xcodeproj \
+            -scheme XantinBot \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=NO
+      - name: Package XantinBot.ipa
+        script: |
+          cd ios
+          APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/XantinBot.app"
+          rm -rf build/Payload build/XantinBot.ipa
+          mkdir -p build/Payload
+          cp -R "$APP_PATH" build/Payload/XantinBot.app
+          rm -rf build/Payload/XantinBot.app/_CodeSignature
+          rm -rf build/Payload/XantinBot.app/PlugIns/XantinBotWidgets.appex/_CodeSignature
+          cd build
+          zip -r -y XantinBot.ipa Payload
+          ls -lh XantinBot.ipa
+    artifacts:
+      - ios/build/XantinBot.ipa
