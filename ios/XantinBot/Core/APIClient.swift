@@ -270,6 +270,89 @@ final class APIClient {
         )
     }
 
+    func addClass(
+        dayOfWeek: Int,
+        weekType: String,
+        startTime: String,
+        endTime: String,
+        subject: String,
+        classType: String,
+        room: String
+    ) async throws {
+        _ = try await request(
+            OkResponse.self,
+            method: "POST",
+            path: "/api/study/class",
+            body: [
+                "day_of_week": dayOfWeek,
+                "week_type": weekType,
+                "start_time": startTime,
+                "end_time": endTime,
+                "subject": subject,
+                "class_type": classType,
+                "room": room
+            ]
+        )
+        reloadWidgets()
+    }
+
+    func editClass(
+        id: Int,
+        dayOfWeek: Int,
+        weekType: String,
+        startTime: String,
+        endTime: String,
+        subject: String,
+        classType: String,
+        room: String
+    ) async throws {
+        _ = try await request(
+            OkResponse.self,
+            method: "PUT",
+            path: "/api/study/class/\(id)",
+            body: [
+                "day_of_week": dayOfWeek,
+                "week_type": weekType,
+                "start_time": startTime,
+                "end_time": endTime,
+                "subject": subject,
+                "class_type": classType,
+                "room": room
+            ]
+        )
+        reloadWidgets()
+    }
+
+    func deleteClass(id: Int) async throws {
+        _ = try await request(OkResponse.self, method: "DELETE", path: "/api/study/class/\(id)")
+        reloadWidgets()
+    }
+
+    func updateSemester(startDate: String, endDate: String) async throws {
+        _ = try await request(
+            OkResponse.self,
+            method: "POST",
+            path: "/api/study/semester",
+            body: [
+                "semester_start_date": startDate,
+                "semester_end_date": endDate
+            ]
+        )
+    }
+
+    func saveSubjectNote(subjectKey: String, classType: String = "", note: String) async throws {
+        _ = try await request(
+            OkResponse.self,
+            method: "POST",
+            path: "/api/study/subject-note",
+            body: [
+                "subject_key": subjectKey,
+                "class_type": classType,
+                "note": note
+            ]
+        )
+    }
+
     // MARK: - Work
 
     func fetchWork(month: String? = nil) async throws -> WorkResponse {
@@ -355,6 +438,45 @@ final class APIClient {
             ]
         )
         reloadWidgets()
+    }
+
+    func addShiftTemplate(name: String, startTime: String, endTime: String, color: String = "#3b82f6") async throws {
+        _ = try await request(
+            OkResponse.self,
+            method: "POST",
+            path: "/api/work/templates",
+            body: [
+                "name": name,
+                "start_time": startTime,
+                "end_time": endTime,
+                "color": color
+            ]
+        )
+    }
+
+    func deleteShiftTemplate(id: Int) async throws {
+        _ = try await request(OkResponse.self, method: "DELETE", path: "/api/work/templates/\(id)")
+    }
+
+    func addSalaryPayout(
+        payoutDate: String,
+        expectedAmount: Double,
+        actualAmount: Double,
+        note: String = ""
+    ) async throws -> PayoutResultResponse {
+        let res = try await request(
+            PayoutResultResponse.self,
+            method: "POST",
+            path: "/api/work/payout",
+            body: [
+                "payout_date": payoutDate,
+                "expected_amount": expectedAmount,
+                "actual_amount": actualAmount,
+                "note": note
+            ]
+        )
+        reloadWidgets()
+        return res
     }
 
     // MARK: - Finance
@@ -552,6 +674,20 @@ final class APIClient {
         return res.count ?? 0
     }
 
+    func addFinancialGoal(title: String, targetAmount: Double, currentAmount: Double = 0) async throws {
+        _ = try await request(
+            OkResponse.self,
+            method: "POST",
+            path: "/api/finance/goal",
+            body: [
+                "title": title,
+                "target_amount": targetAmount,
+                "current_amount": currentAmount
+            ]
+        )
+        reloadWidgets()
+    }
+
     func topupGoal(id: Int, amount: Double, syncSnapshot: Bool = false) async throws {
         _ = try await request(
             OkResponse.self,
@@ -559,6 +695,26 @@ final class APIClient {
             path: "/api/finance/goal/\(id)/topup",
             body: ["amount": amount, "sync_snapshot": syncSnapshot]
         )
+        reloadWidgets()
+    }
+
+    func addDebt(
+        debtorName: String,
+        debtorUsername: String = "",
+        amount: Double,
+        issuedDate: String? = nil,
+        dueDate: String,
+        note: String = ""
+    ) async throws {
+        var body: [String: Any] = [
+            "debtor_name": debtorName,
+            "debtor_username": debtorUsername,
+            "amount": amount,
+            "due_date": dueDate,
+            "note": note
+        ]
+        if let issuedDate { body["issued_date"] = issuedDate }
+        _ = try await request(OkResponse.self, method: "POST", path: "/api/debts", body: body)
         reloadWidgets()
     }
 
@@ -724,8 +880,93 @@ final class APIClient {
         reloadWidgets()
     }
 
+    func editFood(
+        id: Int,
+        foodName: String,
+        grams: Double,
+        kcal: Double,
+        protein: Double,
+        fat: Double,
+        carbs: Double
+    ) async throws {
+        _ = try await request(
+            OkResponse.self,
+            method: "PUT",
+            path: "/api/health/food/\(id)",
+            body: [
+                "food_name": foodName,
+                "grams": grams,
+                "kcal": kcal,
+                "protein": protein,
+                "fat": fat,
+                "carbs": carbs
+            ]
+        )
+        reloadWidgets()
+    }
+
     func deleteFood(id: Int) async throws {
         _ = try await request(OkResponse.self, method: "DELETE", path: "/api/health/food/\(id)")
+        reloadWidgets()
+    }
+
+    func updateHealthProfile(
+        heightCm: Double,
+        weightKg: Double,
+        age: Int,
+        gender: String,
+        activityLevel: Double,
+        calorieDeficit: Int,
+        stepsGoal: Int
+    ) async throws {
+        _ = try await request(
+            OkResponse.self,
+            method: "POST",
+            path: "/api/health/profile",
+            body: [
+                "height_cm": heightCm,
+                "weight_kg": weightKg,
+                "age": age,
+                "gender": gender,
+                "activity_level": activityLevel,
+                "calorie_deficit": calorieDeficit,
+                "steps_goal": stepsGoal
+            ]
+        )
+        reloadWidgets()
+    }
+
+    func addFoodCombo(
+        name: String,
+        totalGrams: Double,
+        totalKcal: Double,
+        totalProtein: Double,
+        totalFat: Double,
+        totalCarbs: Double
+    ) async throws {
+        _ = try await request(
+            OkResponse.self,
+            method: "POST",
+            path: "/api/health/combos",
+            body: [
+                "name": name,
+                "total_grams": totalGrams,
+                "total_kcal": totalKcal,
+                "total_protein": totalProtein,
+                "total_fat": totalFat,
+                "total_carbs": totalCarbs
+            ]
+        )
+    }
+
+    func deleteFoodCombo(id: Int) async throws {
+        _ = try await request(OkResponse.self, method: "DELETE", path: "/api/health/combos/\(id)")
+    }
+
+    func applyFoodCombo(id: Int, date: String? = nil) async throws {
+        var body: [String: Any] = [:]
+        if let date { body["log_date"] = date }
+        _ = try await request(OkResponse.self, method: "POST", path: "/api/health/combos/\(id)/apply", body: body)
         reloadWidgets()
     }
 
@@ -752,6 +993,31 @@ final class APIClient {
         try await request(SettingsResponse.self, path: "/api/settings")
     }
 
+    func updateSettings(_ fields: [String: Any]) async throws {
+        _ = try await request(OkResponse.self, method: "POST", path: "/api/settings", body: fields)
+        reloadWidgets()
+    }
+
+    func updateCredentials(login: String?, password: String?, fullName: String?) async throws {
+        var body: [String: Any] = [:]
+        if let login { body["login"] = login }
+        if let password, !password.isEmpty { body["password"] = password }
+        if let fullName { body["full_name"] = fullName }
+        _ = try await request(OkResponse.self, method: "POST", path: "/api/settings/credentials", body: body)
+    }
+
+    func regenerateSyncKey() async throws -> SyncKeyResponse {
+        try await request(SyncKeyResponse.self, method: "POST", path: "/api/settings/sync-key/regenerate")
+    }
+
+    func saveFnsToken(token: String) async throws {
+        _ = try await request(OkResponse.self, method: "POST", path: "/api/settings/fns", body: ["token": token])
+    }
+
+    func deleteFnsToken() async throws {
+        _ = try await request(OkResponse.self, method: "DELETE", path: "/api/settings/fns")
+    }
+
     func regenerateVoiceToken() async throws -> VoiceTokenResponse {
         try await request(VoiceTokenResponse.self, method: "POST", path: "/api/voice/token/regenerate")
     }
@@ -760,8 +1026,48 @@ final class APIClient {
         _ = try await request(OkResponse.self, method: "POST", path: "/api/music/connect", body: ["token": token])
     }
 
+    func syncYandexMusic() async throws {
+        _ = try await request(OkResponse.self, method: "POST", path: "/api/music/sync")
+    }
+
     func disconnectYandexMusic() async throws {
         _ = try await request(OkResponse.self, method: "DELETE", path: "/api/music/disconnect")
+    }
+
+    func exportData(format: String) async throws -> Data {
+        let (data, _) = try await performRaw(
+            method: "GET",
+            path: "/api/export",
+            query: [URLQueryItem(name: "format", value: format)]
+        )
+        return data
+    }
+
+    // MARK: - Admin
+
+    func fetchAdminUsers() async throws -> AdminUsersResponse {
+        try await request(AdminUsersResponse.self, path: "/api/admin/users")
+    }
+
+    func createAdminInvite(note: String, expiresDays: Int = 7) async throws -> AdminCreateInviteResponse {
+        try await request(
+            AdminCreateInviteResponse.self,
+            method: "POST",
+            path: "/api/admin/invites",
+            body: ["note": note, "expires_days": expiresDays]
+        )
+    }
+
+    func deleteAdminInvite(code: String) async throws {
+        _ = try await request(OkResponse.self, method: "DELETE", path: "/api/admin/invites/\(code)")
+    }
+
+    func toggleAdminBan(userId: Int) async throws {
+        _ = try await request(OkResponse.self, method: "POST", path: "/api/admin/users/\(userId)/ban")
+    }
+
+    func deleteAdminUser(userId: Int) async throws {
+        _ = try await request(OkResponse.self, method: "DELETE", path: "/api/admin/users/\(userId)")
     }
 
     // MARK: - Shift Checklist & AI Assistant

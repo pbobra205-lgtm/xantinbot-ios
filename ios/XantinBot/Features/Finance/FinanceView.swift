@@ -16,6 +16,9 @@ struct FinanceView: View {
     @State private var editingSavingsAccount: SavingsAccount?
     @State private var editingLoanPayment: LoanPayment?
     @State private var showLoanScannerSheet: Bool = false
+    @State private var showAddGoalSheet: Bool = false
+    @State private var topupGoalTarget: FinancialGoal?
+    @State private var showAddDebtSheet: Bool = false
     @State private var payHaptic: Int = 0
     @State private var toastMessage: String?
     @State private var loadError: String?
@@ -164,8 +167,12 @@ struct FinanceView: View {
                     loansSection(fin)
 
                     // Goals
-                    if !fin.goals.isEmpty {
-                        Section("Финансовые цели") {
+                    Section("Финансовые цели (\(fin.goals.count))") {
+                        if fin.goals.isEmpty {
+                            Text("Финансовых целей пока нет")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        } else {
                             ForEach(fin.goals) { goal in
                                 VStack(alignment: .leading, spacing: 6) {
                                     HStack {
@@ -180,13 +187,27 @@ struct FinanceView: View {
                                         .tint(.blue)
                                 }
                                 .padding(.vertical, 4)
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    topupGoalTarget = goal
+                                }
                             }
+                        }
+                        Button {
+                            showAddGoalSheet = true
+                        } label: {
+                            Label("Новая финансовая цель", systemImage: "target")
+                                .font(.subheadline.weight(.medium))
                         }
                     }
 
                     // Friend Debts
-                    if !fin.debts.isEmpty {
-                        Section("Долги друзей (\(fin.debts.count))") {
+                    Section("Долги друзей (\(fin.debts.count))") {
+                        if fin.debts.isEmpty {
+                            Text("Активных долгов нет")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        } else {
                             ForEach(fin.debts) { debt in
                                 HStack {
                                     VStack(alignment: .leading, spacing: 2) {
@@ -214,6 +235,12 @@ struct FinanceView: View {
                                     .tint(.green)
                                 }
                             }
+                        }
+                        Button {
+                            showAddDebtSheet = true
+                        } label: {
+                            Label("Добавить долг", systemImage: "person.badge.plus")
+                                .font(.subheadline.weight(.medium))
                         }
                     }
                 } else if let err = loadError {
@@ -246,11 +273,30 @@ struct FinanceView: View {
             .refreshable { await loadFinance() }
             .sensoryFeedback(.impact(weight: .medium), trigger: payHaptic)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
                     Button {
                         showSnapshotSheet = true
                     } label: {
                         Image(systemName: "banknote")
+                    }
+                    Menu {
+                        Button {
+                            showAddExpense = true
+                        } label: {
+                            Label("Добавить расход", systemImage: "minus.circle")
+                        }
+                        Button {
+                            showAddGoalSheet = true
+                        } label: {
+                            Label("Новая цель", systemImage: "target")
+                        }
+                        Button {
+                            showAddDebtSheet = true
+                        } label: {
+                            Label("Добавить долг", systemImage: "person.badge.plus")
+                        }
+                    } label: {
+                        Image(systemName: "plus")
                     }
                 }
             }
@@ -347,6 +393,30 @@ struct FinanceView: View {
                 ReceiptDetailSheet(expense: exp)
                     .presentationDetents([.medium, .large])
                     .presentationDragIndicator(.visible)
+            }
+            .sheet(isPresented: $showAddGoalSheet) {
+                AddFinancialGoalSheet {
+                    await loadFinance()
+                    showToast("Цель создана")
+                }
+                .presentationDetents([.medium])
+                .presentationDragIndicator(.visible)
+            }
+            .sheet(item: $topupGoalTarget) { goal in
+                TopupGoalSheet(goal: goal) {
+                    await loadFinance()
+                    showToast("Цель пополнена")
+                }
+                .presentationDetents([.medium])
+                .presentationDragIndicator(.visible)
+            }
+            .sheet(isPresented: $showAddDebtSheet) {
+                AddDebtSheet {
+                    await loadFinance()
+                    showToast("Долг добавлен")
+                }
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
             }
             .confirmationDialog(
                 "Удалить трату?",

@@ -91,7 +91,7 @@ struct XantinFinanceWidgetView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(Formatters.rub(perDay))
                         .font(.title3.weight(.bold))
-                        .foregroundStyle(perDay >= 0 ? .primary : .red)
+                        .foregroundStyle(perDay >= 0 ? Color.primary : Color.red)
                         .monospacedDigit()
                         .minimumScaleFactor(0.75)
                         .lineLimit(1)
@@ -138,7 +138,7 @@ struct XantinFinanceWidgetView: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text("\(Formatters.rub(perDay))/дн")
                             .font(.title3.weight(.bold))
-                            .foregroundStyle(perDay >= 0 ? .primary : .red)
+                            .foregroundStyle(perDay >= 0 ? Color.primary : Color.red)
                             .monospacedDigit()
                             .minimumScaleFactor(0.75)
                             .lineLimit(1)

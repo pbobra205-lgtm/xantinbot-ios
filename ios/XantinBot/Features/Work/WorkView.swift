@@ -18,6 +18,8 @@ struct WorkView: View {
     // Sheets
     @State private var showAutofillSheet: Bool = false
     @State private var showAddGigSheet: Bool = false
+    @State private var showAddPayoutSheet: Bool = false
+    @State private var showTemplatesSheet: Bool = false
     @State private var shiftPendingDelete: WorkShift?
 
     enum ShiftStamp: String, CaseIterable, Identifiable {
@@ -183,6 +185,81 @@ struct WorkView: View {
                             }
                         }
                     }
+
+                    // Salary Payouts
+                    Section {
+                        if w.payouts.isEmpty {
+                            Text("Выплат за этот месяц не зафиксировано")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            ForEach(w.payouts) { p in
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(p.period_label?.isEmpty == false ? p.period_label! : "Выплата")
+                                            .font(.subheadline.weight(.medium))
+                                        Text("\(Formatters.shortRuDate(p.payout_date))\(p.note?.isEmpty == false ? " · \(p.note!)" : "")")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    VStack(alignment: .trailing, spacing: 2) {
+                                        Text(Formatters.rub(p.actual_amount))
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(.green)
+                                            .monospacedDigit()
+                                        if let sav = p.recommended_savings, sav > 0 {
+                                            Text("отл. \(Formatters.rub(sav))")
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Button {
+                            showAddPayoutSheet = true
+                        } label: {
+                            Label("Зафиксировать выплату ЗП / аванса", systemImage: "banknote.fill")
+                                .font(.subheadline.weight(.medium))
+                        }
+                    } header: {
+                        Text("Выплаты ЗП (\(w.payouts.count))")
+                    }
+
+                    // Shift Templates
+                    Section {
+                        if !w.templates.isEmpty {
+                            ForEach(w.templates) { tpl in
+                                HStack {
+                                    Text(tpl.name).font(.subheadline.weight(.medium))
+                                    Spacer()
+                                    Text("\(tpl.start_time)–\(tpl.end_time)")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .monospacedDigit()
+                                }
+                                .swipeActions(edge: .trailing) {
+                                    Button(role: .destructive) {
+                                        Task {
+                                            try? await APIClient.shared.deleteShiftTemplate(id: tpl.id)
+                                            await loadWork()
+                                        }
+                                    } label: {
+                                        Label("Удалить", systemImage: "trash")
+                                    }
+                                }
+                            }
+                        }
+                        Button {
+                            showTemplatesSheet = true
+                        } label: {
+                            Label("Управление шаблонами смен", systemImage: "square.grid.2x2")
+                                .font(.subheadline.weight(.medium))
+                        }
+                    } header: {
+                        Text("Шаблоны смен (\(w.templates.count))")
+                    }
                 }
             }
             .listStyle(.insetGrouped)
@@ -192,10 +269,24 @@ struct WorkView: View {
             .sensoryFeedback(.impact(weight: .light), trigger: tapHaptic)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        showAddGigSheet = true
+                    Menu {
+                        Button {
+                            showAddGigSheet = true
+                        } label: {
+                            Label("Добавить подработку", systemImage: "briefcase.fill")
+                        }
+                        Button {
+                            showAddPayoutSheet = true
+                        } label: {
+                            Label("Зафиксировать выплату ЗП", systemImage: "banknote.fill")
+                        }
+                        Button {
+                            showTemplatesSheet = true
+                        } label: {
+                            Label("Шаблоны смен", systemImage: "square.grid.2x2")
+                        }
                     } label: {
-                        Label("Подработка", systemImage: "plus")
+                        Image(systemName: "plus")
                     }
                 }
             }
@@ -272,6 +363,20 @@ struct WorkView: View {
                     await loadWork()
                 }
                 .presentationDetents([.medium])
+                .presentationDragIndicator(.visible)
+            }
+            .sheet(isPresented: $showAddPayoutSheet) {
+                AddPayoutSheet(defaultExpected: work?.salary_calc.net_estimate ?? 0) {
+                    await loadWork()
+                }
+                .presentationDetents([.medium])
+                .presentationDragIndicator(.visible)
+            }
+            .sheet(isPresented: $showTemplatesSheet) {
+                ShiftTemplatesSheet(templates: work?.templates ?? []) {
+                    await loadWork()
+                }
+                .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
             }
             .task { await loadWork() }

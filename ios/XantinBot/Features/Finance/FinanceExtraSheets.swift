@@ -355,3 +355,219 @@ struct LoanScheduleScannerSheet: View {
         }
     }
 }
+
+// MARK: - Add Financial Goal Sheet
+
+struct AddFinancialGoalSheet: View {
+    let onSaved: () async -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var title: String = ""
+    @State private var targetText: String = ""
+    @State private var currentText: String = ""
+    @State private var isSaving: Bool = false
+    @State private var errorMsg: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Новая финансовая цель") {
+                    TextField("Название (например, Отпуск / MacBook)", text: $title)
+                    TextField("Целевая сумма (₽)", text: $targetText)
+                        .keyboardType(.decimalPad)
+                    TextField("Уже накоплено (₽, опционально)", text: $currentText)
+                        .keyboardType(.decimalPad)
+                }
+
+                if let errorMsg {
+                    Section {
+                        Text(errorMsg).font(.footnote).foregroundStyle(.red)
+                    }
+                }
+            }
+            .navigationTitle("Новая цель")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Отмена") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(isSaving ? "…" : "Создать") {
+                        Task { await save() }
+                    }
+                    .disabled(isSaving || title.trimmingCharacters(in: .whitespaces).isEmpty || parseDouble(targetText) <= 0)
+                }
+            }
+        }
+    }
+
+    private func parseDouble(_ s: String) -> Double {
+        Double(s.replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces)) ?? 0
+    }
+
+    private func save() async {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let target = parseDouble(targetText)
+        let current = max(0, parseDouble(currentText))
+        guard !trimmed.isEmpty, target > 0 else { return }
+        isSaving = true
+        errorMsg = nil
+        do {
+            try await APIClient.shared.addFinancialGoal(
+                title: trimmed,
+                targetAmount: target,
+                currentAmount: current
+            )
+            await onSaved()
+            dismiss()
+        } catch {
+            errorMsg = error.localizedDescription
+        }
+        isSaving = false
+    }
+}
+
+// MARK: - Topup Goal Sheet
+
+struct TopupGoalSheet: View {
+    let goal: FinancialGoal
+    let onSaved: () async -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var amountText: String = ""
+    @State private var syncSnapshot: Bool = false
+    @State private var isSaving: Bool = false
+    @State private var errorMsg: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section(goal.title) {
+                    LabeledContent("Прогресс", value: "\(Formatters.rub(goal.current_amount)) / \(Formatters.rub(goal.target_amount))")
+                        .font(.subheadline)
+                    TextField("Сумма пополнения (₽)", text: $amountText)
+                        .keyboardType(.decimalPad)
+                    Toggle("Списать с карты в сбережения", isOn: $syncSnapshot)
+                }
+
+                if let errorMsg {
+                    Section {
+                        Text(errorMsg).font(.footnote).foregroundStyle(.red)
+                    }
+                }
+            }
+            .navigationTitle("Пополнить цель")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Отмена") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(isSaving ? "…" : "Пополнить") {
+                        Task { await save() }
+                    }
+                    .disabled(isSaving || parseDouble(amountText) <= 0)
+                }
+            }
+        }
+    }
+
+    private func parseDouble(_ s: String) -> Double {
+        Double(s.replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces)) ?? 0
+    }
+
+    private func save() async {
+        let amt = parseDouble(amountText)
+        guard amt > 0 else { return }
+        isSaving = true
+        errorMsg = nil
+        do {
+            try await APIClient.shared.topupGoal(id: goal.id, amount: amt, syncSnapshot: syncSnapshot)
+            await onSaved()
+            dismiss()
+        } catch {
+            errorMsg = error.localizedDescription
+        }
+        isSaving = false
+    }
+}
+
+// MARK: - Add Debt Sheet
+
+struct AddDebtSheet: View {
+    let onSaved: () async -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var debtorName: String = ""
+    @State private var debtorUsername: String = ""
+    @State private var amountText: String = ""
+    @State private var dueDate: Date = Calendar.current.date(byAdding: .day, value: 14, to: Date()) ?? Date()
+    @State private var note: String = ""
+    @State private var isSaving: Bool = false
+    @State private var errorMsg: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Кто должен") {
+                    TextField("Имя должника", text: $debtorName)
+                    TextField("Контакт / @username (опционально)", text: $debtorUsername)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                }
+
+                Section("Детали") {
+                    TextField("Сумма (₽)", text: $amountText)
+                        .keyboardType(.decimalPad)
+                    DatePicker("Срок возврата", selection: $dueDate, displayedComponents: .date)
+                    TextField("Комментарий", text: $note)
+                }
+
+                if let errorMsg {
+                    Section {
+                        Text(errorMsg).font(.footnote).foregroundStyle(.red)
+                    }
+                }
+            }
+            .navigationTitle("Новый долг")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Отмена") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(isSaving ? "…" : "Добавить") {
+                        Task { await save() }
+                    }
+                    .disabled(isSaving || debtorName.trimmingCharacters(in: .whitespaces).isEmpty || parseDouble(amountText) <= 0)
+                }
+            }
+        }
+    }
+
+    private func parseDouble(_ s: String) -> Double {
+        Double(s.replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces)) ?? 0
+    }
+
+    private func save() async {
+        let name = debtorName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let amt = parseDouble(amountText)
+        guard !name.isEmpty, amt > 0 else { return }
+        isSaving = true
+        errorMsg = nil
+        do {
+            try await APIClient.shared.addDebt(
+                debtorName: name,
+                debtorUsername: debtorUsername.trimmingCharacters(in: .whitespacesAndNewlines),
+                amount: amt,
+                dueDate: Formatters.isoDate(dueDate),
+                note: note.trimmingCharacters(in: .whitespacesAndNewlines)
+            )
+            await onSaved()
+            dismiss()
+        } catch {
+            errorMsg = error.localizedDescription
+        }
+        isSaving = false
+    }
+}

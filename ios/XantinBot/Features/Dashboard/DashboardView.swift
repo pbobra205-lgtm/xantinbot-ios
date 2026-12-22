@@ -414,7 +414,7 @@ struct DashboardView: View {
                         } label: {
                             HStack(spacing: 10) {
                                 Image(systemName: item.done ? "checkmark.circle.fill" : "circle")
-                                    .foregroundStyle(item.done ? .green : .secondary)
+                                    .foregroundStyle(item.done ? Color.green : Color.secondary)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(item.label)
                                         .font(.subheadline)

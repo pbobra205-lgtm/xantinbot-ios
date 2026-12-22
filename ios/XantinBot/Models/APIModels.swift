@@ -747,9 +747,71 @@ struct IntegrationsInfo: Codable, Hashable {
     let bank_webhook_url: String?
 }
 
+struct SettingsUserInfo: Codable, Hashable {
+    let user_id: Int
+    let login: String?
+    let full_name: String?
+    let has_password: Bool?
+    let is_admin: Bool?
+}
+
 struct SettingsResponse: Codable {
     let settings: UserSettings
     let integrations: IntegrationsInfo?
+    let user: SettingsUserInfo?
+}
+
+struct SyncKeyResponse: Codable {
+    let ok: Bool?
+    let sync_key: String?
+    let ical_url: String?
+    let health_sync_url: String?
+    let bank_webhook_url: String?
+}
+
+struct PayoutResultResponse: Codable {
+    let ok: Bool?
+    let id: Int?
+    let in_salary_window: Bool?
+    let window_label: String?
+    let loans_reserve: Double?
+    let recommended_savings: Double?
+    let living_budget: Double?
+}
+
+struct AdminUserItem: Codable, Identifiable, Hashable {
+    var id: Int { user_id }
+    let user_id: Int
+    let login: String
+    let full_name: String
+    let is_admin: Bool
+    let is_approved: Bool
+    let is_banned: Bool
+    let created_at: String?
+    let last_activity_at: String?
+}
+
+struct AdminInviteItem: Codable, Identifiable, Hashable {
+    var id: String { code }
+    let code: String
+    let note: String?
+    let used_by: Int?
+    let used_by_login: String?
+    let used_by_name: String?
+    let created_at: String?
+    let used_at: String?
+    let expires_at: String?
+    let url: String?
+}
+
+struct AdminUsersResponse: Codable {
+    let users: [AdminUserItem]
+    let invites: [AdminInviteItem]
+}
+
+struct AdminCreateInviteResponse: Codable {
+    let ok: Bool?
+    let invite: AdminInviteItem?
 }
 
 struct VoiceTokenResponse: Codable {

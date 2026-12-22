@@ -19,6 +19,9 @@ struct SettingsView: View {
     @State private var settingsData: SettingsResponse?
     @State private var generatedVoiceToken: String?
     @State private var ymTokenInput: String = ""
+    @State private var fnsTokenInput: String = ""
+    @State private var exportFileURL: URL?
+    @State private var isExporting: Bool = false
     @State private var statusBanner: String?
 
     var body: some View {
@@ -80,6 +83,33 @@ struct SettingsView: View {
                                 SharedCache.faceIDEnabled = newVal
                             }
                         }
+
+                    if let st = settingsData?.settings {
+                        NavigationLink {
+                            ProfileSettingsView(settings: st) {
+                                await loadSettings()
+                            }
+                        } label: {
+                            Label("Профиль, учёба и ЗП", systemImage: "person.text.rectangle")
+                        }
+                    }
+
+                    NavigationLink {
+                        AccountCredentialsView(user: settingsData?.user) {
+                            await loadSettings()
+                        }
+                    } label: {
+                        Label("Логин и пароль", systemImage: "lock.shield")
+                    }
+
+                    if settingsData?.user?.is_admin == true {
+                        NavigationLink {
+                            AdminPanelView()
+                        } label: {
+                            Label("Админ-панель (пользователи и инвайты)", systemImage: "crown.fill")
+                                .foregroundStyle(.orange)
+                        }
+                    }
                 }
 
                 Section("Локальные уведомления (без APNs)") {
@@ -176,6 +206,21 @@ struct SettingsView: View {
                         }
                     }
 
+                    if let bankUrl = settingsData?.integrations?.bank_webhook_url, !bankUrl.isEmpty {
+                        Button {
+                            copySensitiveToClipboard(bankUrl)
+                            statusBanner = "URL банк-вебхука скопирован (на 2 мин)"
+                        } label: {
+                            Label("URL авто-учёта банковских пушей", systemImage: "creditcard.and.123")
+                        }
+                    }
+
+                    Button {
+                        Task { await regenerateSyncKey() }
+                    } label: {
+                        Label("Перегенерировать Sync Key", systemImage: "arrow.triangle.2.circlepath")
+                    }
+
                     Button {
                         Task { await generateBearerToken() }
                     } label: {
@@ -209,6 +254,18 @@ struct SettingsView: View {
                                 }
                             }
                         }
+                        Button {
+                            Task {
+                                do {
+                                    try await APIClient.shared.syncYandexMusic()
+                                    statusBanner = "Яндекс Музыка синхронизирована"
+                                } catch {
+                                    statusBanner = "Ошибка синхронизации: \(error.localizedDescription)"
+                                }
+                            }
+                        } label: {
+                            Label("Синхронизировать сейчас", systemImage: "arrow.clockwise")
+                        }
                     } else {
                         SecureField("OAuth-токен Яндекс Музыки", text: $ymTokenInput)
                             .textInputAutocapitalization(.never)
@@ -227,6 +284,63 @@ struct SettingsView: View {
                         }
                         .disabled(ymTokenInput.trimmingCharacters(in: .whitespaces).isEmpty)
                     }
+                }
+
+                Section("ФНС Чеки (proverkacheka.com)") {
+                    if settingsData?.settings.fns_connected == true {
+                        HStack {
+                            Label("Токен подключён", systemImage: "checkmark.circle.fill")
+                                .foregroundStyle(.green)
+                            Spacer()
+                            Button("Удалить", role: .destructive) {
+                                Task {
+                                    try? await APIClient.shared.deleteFnsToken()
+                                    statusBanner = "Токен ФНС удалён"
+                                    await loadSettings()
+                                }
+                            }
+                        }
+                    } else {
+                        SecureField("API-токен proverkacheka.com", text: $fnsTokenInput)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        Button("Сохранить токен ФНС") {
+                            Task {
+                                do {
+                                    try await APIClient.shared.saveFnsToken(token: fnsTokenInput)
+                                    fnsTokenInput = ""
+                                    statusBanner = "Токен ФНС сохранён"
+                                    await loadSettings()
+                                } catch {
+                                    statusBanner = "Ошибка: \(error.localizedDescription)"
+                                }
+                            }
+                        }
+                        .disabled(fnsTokenInput.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                }
+
+                Section("Экспорт и резервная копия") {
+                    Button {
+                        Task { await runExport(format: "json", filename: "xantinbot_backup.json") }
+                    } label: {
+                        Label("Полный бэкап (JSON)", systemImage: "square.and.arrow.up")
+                    }
+                    .disabled(isExporting)
+
+                    Button {
+                        Task { await runExport(format: "csv_expenses", filename: "xantinbot_expenses.csv") }
+                    } label: {
+                        Label("Экспорт расходов (CSV)", systemImage: "tablecells")
+                    }
+                    .disabled(isExporting)
+
+                    Button {
+                        Task { await runExport(format: "csv_shifts", filename: "xantinbot_shifts.csv") }
+                    } label: {
+                        Label("Экспорт смен (CSV)", systemImage: "calendar")
+                    }
+                    .disabled(isExporting)
                 }
 
                 if let statusBanner {
@@ -251,6 +365,14 @@ struct SettingsView: View {
                 }
             }
             .task { await loadSettings() }
+            .sheet(isPresented: Binding(
+                get: { exportFileURL != nil },
+                set: { if !$0 { exportFileURL = nil } }
+            )) {
+                if let url = exportFileURL {
+                    ExportShareSheet(fileURL: url)
+                }
+            }
         }
     }
 
@@ -278,6 +400,37 @@ struct SettingsView: View {
         } catch {
             await MainActor.run {
                 self.statusBanner = "Ошибка: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func regenerateSyncKey() async {
+        do {
+            _ = try await APIClient.shared.regenerateSyncKey()
+            await loadSettings()
+            await MainActor.run {
+                self.statusBanner = "Sync Key перегенерирован — обновите ссылки в Командах/календаре"
+            }
+        } catch {
+            await MainActor.run {
+                self.statusBanner = "Ошибка: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func runExport(format: String, filename: String) async {
+        isExporting = true
+        defer { isExporting = false }
+        do {
+            let data = try await APIClient.shared.exportData(format: format)
+            let tmpURL = FileManager.default.temporaryDirectory.appendingPathComponent(filename)
+            try data.write(to: tmpURL, options: .atomic)
+            await MainActor.run {
+                self.exportFileURL = tmpURL
+            }
+        } catch {
+            await MainActor.run {
+                self.statusBanner = "Ошибка экспорта: \(error.localizedDescription)"
             }
         }
     }

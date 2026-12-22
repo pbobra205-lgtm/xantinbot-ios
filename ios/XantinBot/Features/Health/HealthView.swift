@@ -14,6 +14,9 @@ struct HealthView: View {
     @State private var showFoodSearchSheet: Bool = false
     @State private var showBarcodeScanner: Bool = false
     @State private var showLogWeightSheet: Bool = false
+    @State private var showProfileSheet: Bool = false
+    @State private var showAddComboSheet: Bool = false
+    @State private var editingFoodEntry: FoodDiaryEntry?
     @State private var aiPhotoItem: PhotosPickerItem?
     @State private var aiPendingEstimate: AIFoodEstimate?
     @State private var barcodePendingProduct: FoodSearchItem?
@@ -100,6 +103,10 @@ struct HealthView: View {
                                         .foregroundStyle(.orange)
                                         .monospacedDigit()
                                 }
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    editingFoodEntry = entry
+                                }
                                 .swipeActions(edge: .trailing) {
                                     Button(role: .destructive) {
                                         Task {
@@ -111,6 +118,54 @@ struct HealthView: View {
                                     }
                                 }
                             }
+                        }
+                    }
+
+                    // Food Combos
+                    Section("Комбо-наборы (\(h.combos.count))") {
+                        if h.combos.isEmpty {
+                            Text("Сохраните любимые приёмы пищи, чтобы добавлять их в 1 тап")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            ForEach(h.combos) { combo in
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(combo.name)
+                                            .font(.subheadline.weight(.medium))
+                                        Text("\(Int(combo.total_grams)) г · \(Int(round(combo.total_kcal))) ккал · Б \(Int(combo.total_protein)) / Ж \(Int(combo.total_fat)) / У \(Int(combo.total_carbs))")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .monospacedDigit()
+                                    }
+                                    Spacer()
+                                    Button("Съел") {
+                                        Task {
+                                            try? await APIClient.shared.applyFoodCombo(id: combo.id)
+                                            await loadHealth(syncPedometer: false)
+                                            showToast("Комбо «\(combo.name)» добавлено")
+                                        }
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.mini)
+                                }
+                                .swipeActions(edge: .trailing) {
+                                    Button(role: .destructive) {
+                                        Task {
+                                            try? await APIClient.shared.deleteFoodCombo(id: combo.id)
+                                            await loadHealth(syncPedometer: false)
+                                        }
+                                    } label: {
+                                        Label("Удалить", systemImage: "trash")
+                                    }
+                                }
+                            }
+                        }
+                        Button {
+                            showAddComboSheet = true
+                        } label: {
+                            Label("Создать комбо-набор", systemImage: "plus.rectangle.on.rectangle")
+                                .font(.subheadline.weight(.medium))
                         }
                     }
 
@@ -174,6 +229,16 @@ struct HealthView: View {
             .navigationBarTitleDisplayMode(.large)
             .refreshable { await loadHealth(syncPedometer: true) }
             .sensoryFeedback(.impact(weight: .light), trigger: waterHaptic)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        showProfileSheet = true
+                    } label: {
+                        Image(systemName: "slider.horizontal.3")
+                    }
+                    .disabled(health == nil)
+                }
+            }
             .overlay(alignment: .bottom) {
                 if let toastMessage {
                     Text(toastMessage)
@@ -210,6 +275,35 @@ struct HealthView: View {
                 LogWeightSheet(currentWeight: health?.body_metrics.weight_kg ?? 75.0) {
                     await loadHealth(syncPedometer: false)
                     showToast("Вес обновлён")
+                }
+                .presentationDetents([.medium])
+                .presentationDragIndicator(.visible)
+            }
+            .sheet(isPresented: $showProfileSheet) {
+                if let h = health {
+                    HealthProfileSheet(
+                        metrics: h.body_metrics,
+                        currentStepsGoal: h.settings?.steps_goal ?? 12500
+                    ) {
+                        await loadHealth(syncPedometer: false)
+                        showToast("Профиль КБЖУ обновлён")
+                    }
+                    .presentationDetents([.large])
+                    .presentationDragIndicator(.visible)
+                }
+            }
+            .sheet(isPresented: $showAddComboSheet) {
+                AddFoodComboSheet {
+                    await loadHealth(syncPedometer: false)
+                    showToast("Комбо сохранено")
+                }
+                .presentationDetents([.medium])
+                .presentationDragIndicator(.visible)
+            }
+            .sheet(item: $editingFoodEntry) { entry in
+                EditFoodEntrySheet(entry: entry) {
+                    await loadHealth(syncPedometer: false)
+                    showToast("Запись обновлена")
                 }
                 .presentationDetents([.medium])
                 .presentationDragIndicator(.visible)

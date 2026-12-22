@@ -14,6 +14,10 @@ struct StudyView: View {
     @State private var showAddSkipSheet: Bool = false
     @State private var preselectedSubjectForSkip: String = ""
     @State private var editingBRSSubject: AttendanceSubject?
+    @State private var editingNoteSubject: AttendanceSubject?
+    @State private var showAddClassSheet: Bool = false
+    @State private var editingClassItem: ClassItem?
+    @State private var showSemesterSheet: Bool = false
     @State private var skipPendingDelete: ClassSkip?
 
     var body: some View {
@@ -123,6 +127,17 @@ struct StudyView: View {
                         } label: {
                             Label("Добавить пропуск", systemImage: "calendar.badge.minus")
                         }
+                        Divider()
+                        Button {
+                            showAddClassSheet = true
+                        } label: {
+                            Label("Добавить пару", systemImage: "calendar.badge.plus")
+                        }
+                        Button {
+                            showSemesterSheet = true
+                        } label: {
+                            Label("Даты семестра", systemImage: "calendar")
+                        }
                     } label: {
                         Image(systemName: "plus")
                     }
@@ -156,6 +171,37 @@ struct StudyView: View {
                 EditBRSSheet(
                     subject: subj,
                     existing: study?.brs_scores?[subj.key]
+                ) {
+                    await loadStudy()
+                }
+                .presentationDetents([.medium])
+                .presentationDragIndicator(.visible)
+            }
+            .sheet(item: $editingNoteSubject) { subj in
+                SubjectNoteSheet(subject: subj) {
+                    await loadStudy()
+                }
+                .presentationDetents([.medium])
+                .presentationDragIndicator(.visible)
+            }
+            .sheet(isPresented: $showAddClassSheet) {
+                ClassEditorSheet(existing: nil) {
+                    await loadStudy()
+                }
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+            }
+            .sheet(item: $editingClassItem) { cls in
+                ClassEditorSheet(existing: cls) {
+                    await loadStudy()
+                }
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+            }
+            .sheet(isPresented: $showSemesterSheet) {
+                SemesterDatesSheet(
+                    initialStart: study?.settings?.semester_start_date ?? study?.attendance.semester_start,
+                    initialEnd: study?.settings?.semester_end_date ?? study?.attendance.semester_end
                 ) {
                     await loadStudy()
                 }
@@ -268,13 +314,22 @@ struct StudyView: View {
                             .controlSize(.mini)
                         }
 
+                        if let note = subj.note, !note.isEmpty {
+                            Text(note)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .padding(8)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                        }
+
                         // Quick actions
-                        HStack(spacing: 10) {
+                        HStack(spacing: 8) {
                             Button {
                                 preselectedSubjectForTask = subj
                                 showAddTaskSheet = true
                             } label: {
-                                Label("+ Задача", systemImage: "plus.circle")
+                                Label("Задача", systemImage: "plus.circle")
                                     .font(.caption.weight(.semibold))
                                     .frame(maxWidth: .infinity)
                             }
@@ -285,12 +340,23 @@ struct StudyView: View {
                                 preselectedSubjectForSkip = subj.name
                                 showAddSkipSheet = true
                             } label: {
-                                Label("+ Пропуск", systemImage: "calendar.badge.minus")
+                                Label("Пропуск", systemImage: "calendar.badge.minus")
                                     .font(.caption.weight(.semibold))
                                     .frame(maxWidth: .infinity)
                             }
                             .buttonStyle(.bordered)
                             .tint(.orange)
+                            .controlSize(.small)
+
+                            Button {
+                                editingNoteSubject = subj
+                            } label: {
+                                Label("Заметка", systemImage: "note.text")
+                                    .font(.caption.weight(.semibold))
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(.purple)
                             .controlSize(.small)
                         }
                     }
@@ -325,6 +391,13 @@ struct StudyView: View {
                 Text("Чётная (B)").tag("even")
             }
             .pickerStyle(.segmented)
+
+            Button {
+                showAddClassSheet = true
+            } label: {
+                Label("Добавить пару в расписание", systemImage: "plus.circle.fill")
+                    .font(.subheadline.weight(.medium))
+            }
         }
 
         ForEach(0..<6, id: \.self) { dayIdx in
@@ -353,6 +426,24 @@ struct StudyView: View {
                                 Text("\(cls.class_type ?? "Занятие")\(cls.room?.isEmpty == false ? " · \(cls.room!)" : "")")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                        }
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            editingClassItem = cls
+                        }
+                        .swipeActions(edge: .trailing) {
+                            Button(role: .destructive) {
+                                Task {
+                                    try? await APIClient.shared.deleteClass(id: cls.id)
+                                    await loadStudy()
+                                }
+                            } label: {
+                                Label("Удалить", systemImage: "trash")
                             }
                         }
                     }
